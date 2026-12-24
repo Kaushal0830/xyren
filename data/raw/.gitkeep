@@ -1,0 +1,2 @@
+# Place official UNB CICIDS2017 CSV files here (TrafficLabelling or MachineLearningCVE),
+# or run `python -m ml.train --generate-sample-if-missing` to generate a realistic CICIDS2017-schema sample.

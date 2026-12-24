@@ -1,0 +1,61 @@
+"""Environment-driven settings for the FastAPI backend."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    llm_provider: str = "auto"  # auto | openai | gemini | anthropic | template
+    openai_api_key: str = ""
+    openai_model: str = "gpt-4o-mini"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-3-5-haiku-latest"
+    llm_timeout_seconds: float = 12.0
+
+    artifacts_dir: str = "artifacts"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    @property
+    def artifacts_path(self) -> Path:
+        p = Path(self.artifacts_dir)
+        if not p.is_absolute():
+            repo_root = Path(__file__).resolve().parents[2]
+            p = repo_root / p
+        return p
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    def resolved_llm_provider(self) -> str:
+        """Resolve effective provider based on config and available keys."""
+        pref = self.llm_provider.strip().lower()
+        if pref == "template":
+            return "template"
+        if pref == "openai" and self.openai_api_key:
+            return "openai"
+        if pref == "gemini" and self.gemini_api_key:
+            return "gemini"
+        if pref == "anthropic" and self.anthropic_api_key:
+            return "anthropic"
+        if pref == "auto":
+            if self.openai_api_key:
+                return "openai"
+            if self.gemini_api_key:
+                return "gemini"
+            if self.anthropic_api_key:
+                return "anthropic"
+        return "template"
+
+
+settings = Settings()

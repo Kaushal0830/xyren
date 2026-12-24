@@ -1,0 +1,417 @@
+{
+  "dataset_kind": "cicids2017_schema_sample",
+  "split_strategy": "within_class_chronological_70_15_15",
+  "production_model": {
+    "accuracy": 0.9829,
+    "macro_f1": 0.9555,
+    "weighted_f1": 0.9833,
+    "macro_pr_auc": 0.984,
+    "macro_roc_auc": 0.999,
+    "benign_false_positive_count": 48,
+    "benign_false_positive_rate": 0.0164,
+    "binary_attack_detection_rate": 0.9796,
+    "per_class": {
+      "BENIGN": {
+        "precision": 0.9955,
+        "recall": 0.9836,
+        "f1": 0.9895,
+        "pr_auc": 0.9997,
+        "roc_auc": 0.9983,
+        "support": 2930
+      },
+      "DDoS": {
+        "precision": 0.9586,
+        "recall": 0.9515,
+        "f1": 0.9551,
+        "pr_auc": 0.996,
+        "roc_auc": 0.9997,
+        "support": 268
+      },
+      "PortScan": {
+        "precision": 0.9723,
+        "recall": 1.0,
+        "f1": 0.986,
+        "pr_auc": 0.9981,
+        "roc_auc": 0.9999,
+        "support": 246
+      },
+      "BruteForce": {
+        "precision": 0.8039,
+        "recall": 1.0,
+        "f1": 0.8913,
+        "pr_auc": 0.9424,
+        "roc_auc": 0.9983,
+        "support": 123
+      }
+    },
+    "confusion_matrix": {
+      "labels": [
+        "BENIGN",
+        "DDoS",
+        "PortScan",
+        "BruteForce"
+      ],
+      "counts": [
+        [
+          2882,
+          11,
+          7,
+          30
+        ],
+        [
+          13,
+          255,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          246,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          123
+        ]
+      ],
+      "normalized": [
+        [
+          0.9836,
+          0.0038,
+          0.0024,
+          0.0102
+        ],
+        [
+          0.0485,
+          0.9515,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    }
+  },
+  "baseline_unweighted_model": {
+    "accuracy": 0.986,
+    "macro_f1": 0.9635,
+    "weighted_f1": 0.9862,
+    "macro_pr_auc": 0.9857,
+    "macro_roc_auc": 0.9991,
+    "benign_false_positive_count": 39,
+    "benign_false_positive_rate": 0.0133,
+    "binary_attack_detection_rate": 0.9827,
+    "per_class": {
+      "BENIGN": {
+        "precision": 0.9962,
+        "recall": 0.9867,
+        "f1": 0.9914,
+        "pr_auc": 0.9997,
+        "roc_auc": 0.9986,
+        "support": 2930
+      },
+      "DDoS": {
+        "precision": 0.9522,
+        "recall": 0.9664,
+        "f1": 0.9593,
+        "pr_auc": 0.9958,
+        "roc_auc": 0.9997,
+        "support": 268
+      },
+      "PortScan": {
+        "precision": 0.9801,
+        "recall": 1.0,
+        "f1": 0.9899,
+        "pr_auc": 0.9984,
+        "roc_auc": 0.9999,
+        "support": 246
+      },
+      "BruteForce": {
+        "precision": 0.8521,
+        "recall": 0.9837,
+        "f1": 0.9132,
+        "pr_auc": 0.9487,
+        "roc_auc": 0.9984,
+        "support": 123
+      }
+    },
+    "confusion_matrix": {
+      "labels": [
+        "BENIGN",
+        "DDoS",
+        "PortScan",
+        "BruteForce"
+      ],
+      "counts": [
+        [
+          2891,
+          13,
+          5,
+          21
+        ],
+        [
+          9,
+          259,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          246,
+          0
+        ],
+        [
+          2,
+          0,
+          0,
+          121
+        ]
+      ],
+      "normalized": [
+        [
+          0.9867,
+          0.0044,
+          0.0017,
+          0.0072
+        ],
+        [
+          0.0336,
+          0.9664,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0163,
+          0.0,
+          0.0,
+          0.9837
+        ]
+      ]
+    }
+  },
+  "tuned_thresholds": {
+    "DDoS": 0.8,
+    "PortScan": 0.84,
+    "BruteForce": 0.62
+  },
+  "class_weights": {
+    "BENIGN": 0.4791,
+    "DDoS": 2.8823,
+    "PortScan": 3.0724,
+    "BruteForce": 5.1603
+  },
+  "top_feature_importances": [
+    {
+      "feature": "Fwd PSH Flags",
+      "gain": 276.1532,
+      "normalized_share": 0.198,
+      "description": "PSH flags set in the forward direction"
+    },
+    {
+      "feature": "Subflow Fwd Packets",
+      "gain": 230.772,
+      "normalized_share": 0.1655,
+      "description": "Subflow Fwd Packets"
+    },
+    {
+      "feature": "Total Fwd Packets",
+      "gain": 165.2353,
+      "normalized_share": 0.1185,
+      "description": "packets sent from source to destination"
+    },
+    {
+      "feature": "PSH Flag Count",
+      "gain": 126.5731,
+      "normalized_share": 0.0908,
+      "description": "TCP PSH (push data) flags observed in the flow"
+    },
+    {
+      "feature": "Average Packet Size",
+      "gain": 115.7548,
+      "normalized_share": 0.083,
+      "description": "mean packet size across the entire flow (bytes)"
+    },
+    {
+      "feature": "Down/Up Ratio",
+      "gain": 104.7214,
+      "normalized_share": 0.0751,
+      "description": "ratio of download (backward) to upload (forward) packets"
+    },
+    {
+      "feature": "Max Packet Length",
+      "gain": 71.8297,
+      "normalized_share": 0.0515,
+      "description": "Max Packet Length"
+    },
+    {
+      "feature": "Packet Length Mean",
+      "gain": 57.6236,
+      "normalized_share": 0.0413,
+      "description": "mean packet length (bytes)"
+    },
+    {
+      "feature": "Total Backward Packets",
+      "gain": 52.8186,
+      "normalized_share": 0.0379,
+      "description": "packets returned from destination to source"
+    },
+    {
+      "feature": "act_data_pkt_fwd",
+      "gain": 34.4138,
+      "normalized_share": 0.0247,
+      "description": "forward packets carrying at least 1 byte of TCP payload"
+    },
+    {
+      "feature": "Init_Win_bytes_forward",
+      "gain": 32.1043,
+      "normalized_share": 0.023,
+      "description": "initial TCP window size sent forward (bytes)"
+    },
+    {
+      "feature": "Bwd Packet Length Mean",
+      "gain": 24.4569,
+      "normalized_share": 0.0175,
+      "description": "mean backward packet size (bytes)"
+    },
+    {
+      "feature": "Subflow Bwd Packets",
+      "gain": 19.2702,
+      "normalized_share": 0.0138,
+      "description": "Subflow Bwd Packets"
+    },
+    {
+      "feature": "Bwd Packets/s",
+      "gain": 16.0684,
+      "normalized_share": 0.0115,
+      "description": "backward packet rate (packets/sec)"
+    },
+    {
+      "feature": "Avg Fwd Segment Size",
+      "gain": 14.0058,
+      "normalized_share": 0.01,
+      "description": "Avg Fwd Segment Size"
+    },
+    {
+      "feature": "Bwd Packet Length Min",
+      "gain": 12.2584,
+      "normalized_share": 0.0088,
+      "description": "Bwd Packet Length Min"
+    },
+    {
+      "feature": "Fwd IAT Std",
+      "gain": 10.4308,
+      "normalized_share": 0.0075,
+      "description": "Fwd IAT Std"
+    },
+    {
+      "feature": "Avg Bwd Segment Size",
+      "gain": 10.3482,
+      "normalized_share": 0.0074,
+      "description": "Avg Bwd Segment Size"
+    },
+    {
+      "feature": "Total Length of Fwd Packets",
+      "gain": 10.2283,
+      "normalized_share": 0.0073,
+      "description": "total forward payload bytes"
+    },
+    {
+      "feature": "Packet Length Variance",
+      "gain": 9.5369,
+      "normalized_share": 0.0068,
+      "description": "Packet Length Variance"
+    }
+  ],
+  "cleaning_report": {
+    "files_loaded": [
+      "cicids2017_sample.csv"
+    ],
+    "raw_rows": 24600,
+    "dropped_unknown_label_rows": 0,
+    "unknown_label_breakdown": {},
+    "rows_with_infinite_values": 85,
+    "dropped_nan_or_inf_rows": 171,
+    "dropped_negative_duration_or_rate_rows": 48,
+    "dropped_exact_duplicate_rows": 596,
+    "duplicate_rows_by_class": {
+      "BENIGN": 483,
+      "DDoS": 51,
+      "PortScan": 49,
+      "BruteForce": 13
+    },
+    "clean_unique_rows": 23785,
+    "dropped_identifier_columns": [
+      "Destination IP",
+      "Destination Port",
+      "Flow ID",
+      "Protocol",
+      "Source IP",
+      "Source Port",
+      "Timestamp"
+    ],
+    "dropped_duplicate_columns": [
+      "Fwd Header Length.1"
+    ],
+    "dropped_zero_variance_columns": [
+      "Bwd Avg Bulk Rate",
+      "Bwd Avg Bytes/Bulk",
+      "Bwd Avg Packets/Bulk",
+      "Bwd PSH Flags",
+      "Bwd URG Flags",
+      "CWE Flag Count",
+      "ECE Flag Count",
+      "Fwd Avg Bulk Rate",
+      "Fwd Avg Bytes/Bulk",
+      "Fwd Avg Packets/Bulk",
+      "Fwd URG Flags",
+      "URG Flag Count"
+    ],
+    "final_feature_count": 64,
+    "split_strategy": "within_class_chronological_70_15_15",
+    "split_sizes": {
+      "train": 16650,
+      "val": 3568,
+      "test": 3567
+    },
+    "class_distribution": {
+      "train": {
+        "BENIGN": 13677,
+        "DDoS": 1250,
+        "PortScan": 1148,
+        "BruteForce": 575
+      },
+      "val": {
+        "BENIGN": 2931,
+        "DDoS": 268,
+        "PortScan": 246,
+        "BruteForce": 123
+      },
+      "test": {
+        "BENIGN": 2930,
+        "DDoS": 268,
+        "PortScan": 246,
+        "BruteForce": 123
+      }
+    }
+  }
+}

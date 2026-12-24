@@ -1,0 +1,196 @@
+"""FastAPI server for the AI Network Traffic Anomaly Detector.
+
+Design highlights:
+- Detection (/api/predict, /api/replay/batch) runs exclusively on XGBoost (<1 ms/flow).
+- Explanation (/api/explain) runs asynchronously on the constrained LLM layer,
+  returning strictly two lines (what happened + analyst action) and NEVER making
+  the detection decision.
+- /api/analyze orchestrates both while preserving strict structural separation
+  between `detection` and `explanation` in the response payload.
+"""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from pathlib import Path
+import sys
+from typing import Any
+
+# Ensure repository root is importable even if launched outside the project root
+_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+
+from backend.app.config import settings
+from backend.app.detector import TrafficDetector
+from backend.app.explainer import AlertExplainer
+from backend.app.replay import ReplayStore
+from backend.app.schemas import (
+    AlertExplanation,
+    AnalyzeRequest,
+    AnalyzeResponse,
+    DetectionResult,
+    ExplainRequest,
+    HealthResponse,
+    PredictRequest,
+    ReplayBatchResponse,
+)
+
+
+class AppState:
+    detector: TrafficDetector | None = None
+    explainer: AlertExplainer | None = None
+    replay_store: ReplayStore | None = None
+
+
+state = AppState()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    artifacts_path = settings.artifacts_path
+    state.detector = TrafficDetector(artifacts_path)
+    state.explainer = AlertExplainer(settings)
+    state.replay_store = ReplayStore(artifacts_path / "replay_flows.jsonl")
+    yield
+
+
+app = FastAPI(
+    title="AI Network Traffic Anomaly Detector",
+    description=(
+        "Hybrid network intrusion detection system: XGBoost performs deterministic, "
+        "sub-millisecond tabular flow classification, while a constrained LLM layer "
+        "explains flagged alerts and recommends SOC analyst actions."
+    ),
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origin_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def _require_detector() -> TrafficDetector:
+    if state.detector is None:
+        raise HTTPException(status_code=503, detail="Detection model is not loaded.")
+    return state.detector
+
+
+def _require_explainer() -> AlertExplainer:
+    if state.explainer is None:
+        raise HTTPException(status_code=503, detail="Explanation service is not initialized.")
+    return state.explainer
+
+
+def _require_replay() -> ReplayStore:
+    if state.replay_store is None:
+        raise HTTPException(status_code=503, detail="Replay store is not initialized.")
+    return state.replay_store
+
+
+@app.get("/")
+async def root() -> dict[str, str]:
+    return {
+        "service": "NetGuard AI — Network Traffic Anomaly Detector",
+        "health": "/api/health",
+        "docs": "/docs",
+    }
+
+
+@app.get("/api/health", response_model=HealthResponse)
+async def health() -> HealthResponse:
+    detector = _require_detector()
+    explainer = _require_explainer()
+    replay_store = _require_replay()
+    provider = explainer.active_provider
+    return HealthResponse(
+        status="ok",
+        model_loaded=True,
+        model_version=detector.model_version,
+        dataset_kind=detector.dataset_kind,
+        feature_count=len(detector.feature_names),
+        thresholds=detector.thresholds,
+        llm_provider=provider,
+        llm_mode="live_llm" if provider in ("openai", "gemini", "anthropic") else "fallback_template",
+        replay_flows_available=replay_store.total_flows,
+        artifacts_dir=str(detector.artifacts_dir),
+        extra={"llm_model": explainer.active_model},
+    )
+
+
+@app.get("/api/metrics")
+async def get_metrics() -> dict[str, Any]:
+    """Return held-out evaluation metrics, confusion matrix, and false-positive analysis."""
+    detector = _require_detector()
+    return {
+        "model_version": detector.model_version,
+        "metadata": detector.metadata,
+        "metrics": detector.metrics_data,
+        "false_positive_analysis": detector.fp_analysis_data,
+    }
+
+
+@app.post("/api/predict", response_model=DetectionResult)
+async def predict_flow(req: PredictRequest) -> DetectionResult:
+    """XGBoost-only classification endpoint (zero LLM involvement)."""
+    detector = _require_detector()
+    return detector.predict_one(req.features, include_shap=req.include_shap)
+
+
+@app.post("/api/explain", response_model=AlertExplanation)
+async def explain_alert(req: ExplainRequest) -> AlertExplanation:
+    """Constrained LLM explanation endpoint (strictly two lines; never classifies)."""
+    explainer = _require_explainer()
+    return await explainer.explain(req)
+
+
+@app.post("/api/analyze", response_model=AnalyzeResponse)
+async def analyze_flow(req: AnalyzeRequest) -> AnalyzeResponse:
+    """Run XGBoost detection first, then conditionally call the LLM explanation layer."""
+    detector = _require_detector()
+    explainer = _require_explainer()
+
+    detection = detector.predict_one(req.features, include_shap=True)
+    explanation: AlertExplanation | None = None
+    if detection.is_attack or req.explain_benign:
+        explanation = await explainer.explain(
+            ExplainRequest(
+                predicted_class=detection.predicted_class,
+                confidence=detection.confidence,
+                features=req.features,
+                top_feature_contributions=detection.top_feature_contributions,
+                context=req.context,
+                bypass_cache=req.bypass_cache,
+            )
+        )
+
+    return AnalyzeResponse(
+        context=req.context,
+        detection=detection,
+        explanation=explanation,
+    )
+
+
+@app.get("/api/replay/info")
+async def replay_info() -> dict[str, Any]:
+    replay_store = _require_replay()
+    return replay_store.info()
+
+
+@app.get("/api/replay/batch", response_model=ReplayBatchResponse)
+async def replay_batch(
+    offset: int = Query(0, ge=0),
+    limit: int = Query(8, ge=1, le=50),
+) -> ReplayBatchResponse:
+    """Replay chronological held-out CICIDS2017 flows with live XGBoost inference."""
+    detector = _require_detector()
+    replay_store = _require_replay()
+    return replay_store.get_batch(offset=offset, limit=limit, detector=detector)

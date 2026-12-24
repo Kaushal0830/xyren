@@ -1,0 +1,320 @@
+{
+  "summary": {
+    "total_benign_test_flows": 2930,
+    "total_false_positives": 48,
+    "overall_benign_fpr": 0.0164,
+    "note": "False positives are BENIGN test flows predicted as an attack class. Feature medians compare misclassified benign flows against true benign and true attack distributions to expose the exact overlap driving errors."
+  },
+  "by_predicted_attack": {
+    "DDoS": {
+      "false_positive_count": 11,
+      "class_fpr_over_benign": 0.00375,
+      "share_of_all_fps": 0.2292,
+      "top_driving_features": [
+        {
+          "feature": "Down/Up Ratio",
+          "description": "ratio of download (backward) to upload (forward) packets",
+          "mean_positive_shap": 1.6981,
+          "fp_median": 0.077,
+          "true_benign_median": 1.0,
+          "true_attack_median": 0.0
+        },
+        {
+          "feature": "Total Fwd Packets",
+          "description": "packets sent from source to destination",
+          "mean_positive_shap": 0.3909,
+          "fp_median": 18.0,
+          "true_benign_median": 15.0,
+          "true_attack_median": 12.0
+        },
+        {
+          "feature": "Flow IAT Std",
+          "description": "inter-arrival time jitter/std dev (us)",
+          "mean_positive_shap": 0.1476,
+          "fp_median": 1461.463,
+          "true_benign_median": 6796.966,
+          "true_attack_median": 1603.672
+        },
+        {
+          "feature": "Average Packet Size",
+          "description": "mean packet size across the entire flow (bytes)",
+          "mean_positive_shap": 0.1166,
+          "fp_median": 55.592,
+          "true_benign_median": 312.781,
+          "true_attack_median": 24.912
+        },
+        {
+          "feature": "Packet Length Mean",
+          "description": "mean packet length (bytes)",
+          "mean_positive_shap": 0.1075,
+          "fp_median": 50.916,
+          "true_benign_median": 306.133,
+          "true_attack_median": 22.336
+        },
+        {
+          "feature": "Flow Bytes/s",
+          "description": "flow throughput in bytes per second",
+          "mean_positive_shap": 0.0809,
+          "fp_median": 6047.098,
+          "true_benign_median": 33753.391,
+          "true_attack_median": 4053.914
+        }
+      ],
+      "likely_benign_causes": [
+        "Bursty CDN asset fetches, software updates, or large backup transfers producing high packet rates and short inter-arrival times.",
+        "Unidirectional telemetry streams (metrics/logging shippers) or webhook fan-outs with asymmetric forward-to-backward packet ratios.",
+        "Clients experiencing asymmetric routing or upstream packet loss, resulting in many forward retransmissions with few backward ACKs."
+      ],
+      "operational_cost": "HIGH: Automated DDoS mitigations (rate-limiting, WAF challenges, or BGP blackholing) triggered by false positives can cause self-inflicted outages for legitimate high-volume customers, APIs, or CDN egress nodes, while paging on-call SRE/NetOps teams.",
+      "mitigation_strategies": [
+        "Require host- or subnet-level volumetric correlation (e.g., sustained rate across >= N flows in a 10s window) before triggering automated mitigation.",
+        "Raise the DDoS decision threshold on high-throughput egress paths or maintain a downstream allowlist for known CDN/backup peers.",
+        "Pair flow features with SYN-to-ACK completion ratio aggregated per destination VIP."
+      ],
+      "example_cases": [
+        {
+          "test_row_index": 2322,
+          "predicted_attack": "DDoS",
+          "predicted_probability": 0.9812,
+          "benign_probability": 0.0178,
+          "key_features": {
+            "Down/Up Ratio": 0.0,
+            "Total Fwd Packets": 21.0,
+            "Average Packet Size": 22.872,
+            "Idle Std": 25517.83
+          }
+        },
+        {
+          "test_row_index": 2571,
+          "predicted_attack": "DDoS",
+          "predicted_probability": 0.9245,
+          "benign_probability": 0.074,
+          "key_features": {
+            "Down/Up Ratio": 0.038,
+            "Total Fwd Packets": 26.0,
+            "Flow IAT Std": 192.113,
+            "Max Packet Length": 131.61
+          }
+        },
+        {
+          "test_row_index": 2691,
+          "predicted_attack": "DDoS",
+          "predicted_probability": 0.9126,
+          "benign_probability": 0.0865,
+          "key_features": {
+            "Down/Up Ratio": 0.042,
+            "Total Fwd Packets": 24.0,
+            "Flow IAT Std": 1145.928,
+            "Max Packet Length": 136.65
+          }
+        }
+      ]
+    },
+    "PortScan": {
+      "false_positive_count": 7,
+      "class_fpr_over_benign": 0.00239,
+      "share_of_all_fps": 0.1458,
+      "top_driving_features": [
+        {
+          "feature": "Total Fwd Packets",
+          "description": "packets sent from source to destination",
+          "mean_positive_shap": 2.1797,
+          "fp_median": 1.0,
+          "true_benign_median": 15.0,
+          "true_attack_median": 1.0
+        },
+        {
+          "feature": "Fwd Packet Length Std",
+          "description": "Fwd Packet Length Std",
+          "mean_positive_shap": 0.8132,
+          "fp_median": 3.607,
+          "true_benign_median": 92.196,
+          "true_attack_median": 2.859
+        },
+        {
+          "feature": "Subflow Fwd Packets",
+          "description": "Subflow Fwd Packets",
+          "mean_positive_shap": 0.4812,
+          "fp_median": 1.0,
+          "true_benign_median": 15.0,
+          "true_attack_median": 1.0
+        },
+        {
+          "feature": "Fwd IAT Total",
+          "description": "Fwd IAT Total",
+          "mean_positive_shap": 0.2241,
+          "fp_median": 191.88,
+          "true_benign_median": 171909.391,
+          "true_attack_median": 464.785
+        },
+        {
+          "feature": "Flow IAT Std",
+          "description": "inter-arrival time jitter/std dev (us)",
+          "mean_positive_shap": 0.2006,
+          "fp_median": 28.025,
+          "true_benign_median": 6796.966,
+          "true_attack_median": 69.338
+        },
+        {
+          "feature": "Fwd IAT Mean",
+          "description": "mean forward inter-arrival time (us)",
+          "mean_positive_shap": 0.1664,
+          "fp_median": 0.0,
+          "true_benign_median": 16733.291,
+          "true_attack_median": 0.0
+        }
+      ],
+      "likely_benign_causes": [
+        "Load-balancer, Kubernetes liveness/readiness, or Nagios/Prometheus TCP health checks that open brief connections and tear them down with RST/FIN and zero payload.",
+        "Internal vulnerability scanners, asset discovery tools, or service-mesh sidecars probing peer ports.",
+        "Clients attempting to reach a recently restarted or closed microservice port (immediate SYN -> RST exchange)."
+      ],
+      "operational_cost": "MEDIUM: High alert volume causing SOC analyst fatigue and wasted triage cycles; if tied to automated NAC/firewall quarantine, can accidentally isolate infrastructure monitoring servers or NAT gateways serving hundreds of office users.",
+      "mitigation_strategies": [
+        "Correlate single-flow PortScan alerts with distinct destination port fan-out per source IP over a 30-60s sliding window (a single closed-port RST is rarely a scan; 30 distinct ports is).",
+        "Maintain a CMDB-synced allowlist of authorized health-checkers and vulnerability scanners in the SOAR/triage layer (never hardcode IPs into the ML model)."
+      ],
+      "example_cases": [
+        {
+          "test_row_index": 895,
+          "predicted_attack": "PortScan",
+          "predicted_probability": 0.9958,
+          "benign_probability": 0.0041,
+          "key_features": {
+            "Total Fwd Packets": 1.0,
+            "Fwd Packet Length Std": 4.064,
+            "Subflow Fwd Packets": 1.0,
+            "Flow IAT Std": 19.469
+          }
+        },
+        {
+          "test_row_index": 909,
+          "predicted_attack": "PortScan",
+          "predicted_probability": 0.995,
+          "benign_probability": 0.0048,
+          "key_features": {
+            "Total Fwd Packets": 1.0,
+            "Fwd Packet Length Std": 3.286,
+            "Subflow Fwd Packets": 1.0,
+            "Flow IAT Std": 22.307
+          }
+        },
+        {
+          "test_row_index": 1878,
+          "predicted_attack": "PortScan",
+          "predicted_probability": 0.9949,
+          "benign_probability": 0.0049,
+          "key_features": {
+            "Total Fwd Packets": 1.0,
+            "Fwd Packet Length Std": 3.607,
+            "Subflow Fwd Packets": 1.0,
+            "RST Flag Count": 1.0
+          }
+        }
+      ]
+    },
+    "BruteForce": {
+      "false_positive_count": 30,
+      "class_fpr_over_benign": 0.01024,
+      "share_of_all_fps": 0.625,
+      "top_driving_features": [
+        {
+          "feature": "Fwd PSH Flags",
+          "description": "PSH flags set in the forward direction",
+          "mean_positive_shap": 1.2835,
+          "fp_median": 1.0,
+          "true_benign_median": 0.0,
+          "true_attack_median": 1.0
+        },
+        {
+          "feature": "Total Backward Packets",
+          "description": "packets returned from destination to source",
+          "mean_positive_shap": 0.5397,
+          "fp_median": 15.0,
+          "true_benign_median": 14.0,
+          "true_attack_median": 15.0
+        },
+        {
+          "feature": "Max Packet Length",
+          "description": "Max Packet Length",
+          "mean_positive_shap": 0.3622,
+          "fp_median": 334.865,
+          "true_benign_median": 714.775,
+          "true_attack_median": 317.77
+        },
+        {
+          "feature": "PSH Flag Count",
+          "description": "TCP PSH (push data) flags observed in the flow",
+          "mean_positive_shap": 0.1988,
+          "fp_median": 1.0,
+          "true_benign_median": 0.0,
+          "true_attack_median": 1.0
+        },
+        {
+          "feature": "Flow IAT Std",
+          "description": "inter-arrival time jitter/std dev (us)",
+          "mean_positive_shap": 0.1956,
+          "fp_median": 9286.608,
+          "true_benign_median": 6796.966,
+          "true_attack_median": 6910.053
+        },
+        {
+          "feature": "Flow Duration",
+          "description": "total flow duration in microseconds",
+          "mean_positive_shap": 0.185,
+          "fp_median": 638824.75,
+          "true_benign_median": 192696.281,
+          "true_attack_median": 625022.875
+        }
+      ],
+      "likely_benign_causes": [
+        "Misconfigured CI/CD runners, cron jobs, or SSH/SFTP sync scripts retrying with an expired key or rotated credential.",
+        "Automated monitoring or service accounts opening repeated short bidirectional TLS/SSH/API sessions with uniform packet sizes and regular intervals.",
+        "Interactive admin sessions over SSH with scripted command bursts resembling Patator auth loops."
+      ],
+      "operational_cost": "MEDIUM-HIGH: Automated account lockouts or IP bans can break production deployment pipelines, batch ETL jobs, or remote admin access; manual triage requires correlating flow alerts against identity/PAM/sshd auth logs (5-15 minutes per ticket).",
+      "mitigation_strategies": [
+        "Join flow-level BruteForce alerts with application auth logs (failed login counts / PAM events) or require repeated bursts from the same source within a 2-minute window.",
+        "Tune the BruteForce probability threshold higher for internal RFC1918 CI/CD subnets while keeping higher sensitivity on internet-facing bastions."
+      ],
+      "example_cases": [
+        {
+          "test_row_index": 1715,
+          "predicted_attack": "BruteForce",
+          "predicted_probability": 0.9979,
+          "benign_probability": 0.002,
+          "key_features": {
+            "Fwd PSH Flags": 1.0,
+            "Total Backward Packets": 18.0,
+            "Average Packet Size": 139.844,
+            "Max Packet Length": 253.14
+          }
+        },
+        {
+          "test_row_index": 218,
+          "predicted_attack": "BruteForce",
+          "predicted_probability": 0.9968,
+          "benign_probability": 0.003,
+          "key_features": {
+            "Fwd PSH Flags": 1.0,
+            "Total Backward Packets": 15.0,
+            "Max Packet Length": 355.98,
+            "Flow IAT Std": 4131.895
+          }
+        },
+        {
+          "test_row_index": 532,
+          "predicted_attack": "BruteForce",
+          "predicted_probability": 0.9949,
+          "benign_probability": 0.005,
+          "key_features": {
+            "Fwd PSH Flags": 1.0,
+            "Total Backward Packets": 12.0,
+            "Average Packet Size": 134.407,
+            "Max Packet Length": 354.8
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,16 @@
+# Exclude local environments, build caches, secrets, and raw datasets from Docker images
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.git/
+.gitignore
+.env
+data/raw/*.csv
+data/raw/*.zip
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+tests/
+docs/
+*.log
