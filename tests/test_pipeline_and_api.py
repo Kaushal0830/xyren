@@ -128,3 +128,105 @@ def test_fastapi_endpoints_separate_detection_and_explanation() -> None:
         assert "production_model" in m["metrics"]
         assert "confusion_matrix" in m["metrics"]["production_model"]
         assert "by_predicted_attack" in m["false_positive_analysis"]
+
+
+def test_email_alert_notification_and_cooldown() -> None:
+    with TestClient(app) as client:
+        status_resp = client.get("/api/alerts/email/status")
+        assert status_resp.status_code == 200
+        st = status_resp.json()
+        assert st["delivery_mode"] in ("smtp_live", "simulated_dry_run")
+
+        fake_attack = {
+            "decided_by": "xgboost_classifier",
+            "model_version": "xgb-test",
+            "predicted_class": "DDoS",
+            "is_attack": True,
+            "confidence": 0.96,
+            "probabilities": {"BENIGN": 0.02, "DDoS": 0.96, "PortScan": 0.01, "BruteForce": 0.01},
+            "applied_threshold": 0.80,
+            "top_feature_contributions": [
+                {
+                    "feature": "Down/Up Ratio",
+                    "value": 0.0,
+                    "shap_contribution": 1.65,
+                    "direction": "increases_risk",
+                    "description": "ratio of download to upload packets",
+                }
+            ],
+            "inference_latency_ms": 0.8,
+        }
+        fake_explanation = {
+            "role": "explain_and_recommend_only",
+            "what_happened": "Half-open SYN flood burst detected with zero backward replies.",
+            "analyst_action": "Enable SYN cookies and rate-limit offending ingress prefixes.",
+            "provider": "template",
+            "model": "deterministic-soc-template-v1",
+            "source": "fallback_template",
+            "latency_ms": 0.2,
+            "cached": False,
+        }
+
+        # Invalid recipient fails cleanly
+        bad_resp = client.post(
+            "/api/alerts/email/send",
+            json={
+                "recipient": "not-an-email",
+                "detection": fake_attack,
+                "explanation": fake_explanation,
+                "features": {"SYN Flag Count": 1, "Total Fwd Packets": 12},
+                "force": False,
+            },
+        )
+        assert bad_resp.status_code == 200
+        assert bad_resp.json()["status"] == "failed"
+
+        # Valid auto-dispatch succeeds (simulated dry-run when SMTP_HOST unset)
+        first_resp = client.post(
+            "/api/alerts/email/send",
+            json={
+                "recipient": "soc@xyren.dev",
+                "detection": fake_attack,
+                "explanation": fake_explanation,
+                "features": {"SYN Flag Count": 1, "Total Fwd Packets": 12},
+                "force": False,
+            },
+        )
+        assert first_resp.status_code == 200
+        first = first_resp.json()
+        assert first["status"] in ("sent", "simulated")
+        assert "[XYREN NDR][CRITICAL] DDoS Alert" in first["subject"]
+        assert "Half-open SYN flood burst" in first["body_preview"]
+
+        # Immediate second auto-dispatch for same class is throttled by cooldown
+        second_resp = client.post(
+            "/api/alerts/email/send",
+            json={
+                "recipient": "soc@xyren.dev",
+                "detection": fake_attack,
+                "explanation": fake_explanation,
+                "features": {"SYN Flag Count": 1, "Total Fwd Packets": 12},
+                "force": False,
+            },
+        )
+        assert second_resp.status_code == 200
+        assert second_resp.json()["status"] == "throttled"
+
+        # Manual escalation with force=True bypasses cooldown
+        forced_resp = client.post(
+            "/api/alerts/email/send",
+            json={
+                "recipient": "soc@xyren.dev",
+                "detection": fake_attack,
+                "explanation": fake_explanation,
+                "features": {"SYN Flag Count": 1, "Total Fwd Packets": 12},
+                "force": True,
+            },
+        )
+        assert forced_resp.status_code == 200
+        assert forced_resp.json()["status"] in ("sent", "simulated")
+
+        # History endpoint records dispatches
+        hist_resp = client.get("/api/alerts/email/history")
+        assert hist_resp.status_code == 200
+        assert len(hist_resp.json()) >= 2

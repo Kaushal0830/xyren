@@ -70,10 +70,47 @@ export interface HealthResponse {
   thresholds: Record<string, number>;
   llm_provider: string;
   llm_mode: "live_llm" | "fallback_template";
+  email_mode: "smtp_live" | "simulated_dry_run";
+  email_default_recipient: string;
   replay_flows_available: number;
   artifacts_dir: string;
   extra: { llm_model?: string };
 }
+
+export interface EmailDispatchRecord {
+  sent_at_utc: string;
+  status: "sent" | "simulated" | "throttled" | "failed";
+  predicted_class: TrafficClass;
+  confidence: number;
+  recipient: string;
+  subject: string;
+  delivery_mode: "smtp_live" | "simulated_dry_run";
+  flow_id: string;
+}
+
+export interface EmailAlertResponse {
+  status: "sent" | "simulated" | "throttled" | "skipped" | "failed";
+  recipient: string;
+  subject: string;
+  body_preview: string;
+  delivery_mode: "smtp_live" | "simulated_dry_run";
+  sent_at_utc: string;
+  cooldown_remaining_seconds: number | null;
+  detail: string;
+}
+
+export interface EmailStatusResponse {
+  smtp_configured: boolean;
+  delivery_mode: "smtp_live" | "simulated_dry_run";
+  default_recipient: string;
+  from_email: string;
+  cooldown_seconds: number;
+  min_confidence: number;
+  sent_count: intOrNumber;
+  recent_history: EmailDispatchRecord[];
+}
+
+type intOrNumber = number;
 
 export interface AlertRecord {
   item: ReplayFlowItem;

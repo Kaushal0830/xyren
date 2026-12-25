@@ -1,5 +1,8 @@
 import type {
   AlertExplanation,
+  DetectionResult,
+  EmailAlertResponse,
+  EmailStatusResponse,
   FeatureContribution,
   FlowContext,
   HealthResponse,
@@ -43,6 +46,24 @@ export function requestExplanation(payload: {
   bypass_cache?: boolean;
 }): Promise<AlertExplanation> {
   return requestJson<AlertExplanation>("/api/explain", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchEmailStatus(): Promise<EmailStatusResponse> {
+  return requestJson<EmailStatusResponse>("/api/alerts/email/status");
+}
+
+export function sendEmailAlert(payload: {
+  recipient?: string;
+  detection: DetectionResult;
+  explanation?: AlertExplanation | null;
+  context?: FlowContext | null;
+  features: Record<string, number>;
+  force?: boolean;
+}): Promise<EmailAlertResponse> {
+  return requestJson<EmailAlertResponse>("/api/alerts/email/send", {
     method: "POST",
     body: JSON.stringify(payload),
   });

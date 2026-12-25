@@ -27,12 +27,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.app.config import settings
 from backend.app.detector import TrafficDetector
 from backend.app.explainer import AlertExplainer
+from backend.app.notifier import EmailAlertNotifier
 from backend.app.replay import ReplayStore
 from backend.app.schemas import (
     AlertExplanation,
     AnalyzeRequest,
     AnalyzeResponse,
     DetectionResult,
+    EmailAlertRequest,
+    EmailAlertResponse,
+    EmailDispatchRecord,
+    EmailStatusResponse,
     ExplainRequest,
     HealthResponse,
     PredictRequest,
@@ -44,6 +49,7 @@ class AppState:
     detector: TrafficDetector | None = None
     explainer: AlertExplainer | None = None
     replay_store: ReplayStore | None = None
+    notifier: EmailAlertNotifier | None = None
 
 
 state = AppState()
@@ -55,17 +61,18 @@ async def lifespan(_app: FastAPI):
     state.detector = TrafficDetector(artifacts_path)
     state.explainer = AlertExplainer(settings)
     state.replay_store = ReplayStore(artifacts_path / "replay_flows.jsonl")
+    state.notifier = EmailAlertNotifier(settings)
     yield
 
 
 app = FastAPI(
-    title="AI Network Traffic Anomaly Detector",
+    title="Xyren NDR — AI Network Traffic Anomaly Detector",
     description=(
         "Hybrid network intrusion detection system: XGBoost performs deterministic, "
         "sub-millisecond tabular flow classification, while a constrained LLM layer "
         "explains flagged alerts and recommends SOC analyst actions."
     ),
-    version="1.0.0",
+    version="1.1.0",
     lifespan=lifespan,
 )
 
@@ -96,10 +103,16 @@ def _require_replay() -> ReplayStore:
     return state.replay_store
 
 
+def _require_notifier() -> EmailAlertNotifier:
+    if state.notifier is None:
+        raise HTTPException(status_code=503, detail="Email notifier is not initialized.")
+    return state.notifier
+
+
 @app.get("/")
 async def root() -> dict[str, str]:
     return {
-        "service": "NetGuard AI — Network Traffic Anomaly Detector",
+        "service": "Xyren NDR — Network Traffic Anomaly Detector",
         "health": "/api/health",
         "docs": "/docs",
     }
@@ -110,6 +123,7 @@ async def health() -> HealthResponse:
     detector = _require_detector()
     explainer = _require_explainer()
     replay_store = _require_replay()
+    notifier = _require_notifier()
     provider = explainer.active_provider
     return HealthResponse(
         status="ok",
@@ -120,6 +134,8 @@ async def health() -> HealthResponse:
         thresholds=detector.thresholds,
         llm_provider=provider,
         llm_mode="live_llm" if provider in ("openai", "gemini", "anthropic") else "fallback_template",
+        email_mode=notifier.delivery_mode,  # type: ignore[arg-type]
+        email_default_recipient=settings.alert_email_to.strip(),
         replay_flows_available=replay_store.total_flows,
         artifacts_dir=str(detector.artifacts_dir),
         extra={"llm_model": explainer.active_model},
@@ -194,3 +210,24 @@ async def replay_batch(
     detector = _require_detector()
     replay_store = _require_replay()
     return replay_store.get_batch(offset=offset, limit=limit, detector=detector)
+
+
+@app.get("/api/alerts/email/status", response_model=EmailStatusResponse)
+async def email_alert_status() -> EmailStatusResponse:
+    """Return SMTP readiness, cooldown configuration, and recent email dispatch log."""
+    notifier = _require_notifier()
+    return notifier.status()
+
+
+@app.get("/api/alerts/email/history", response_model=list[EmailDispatchRecord])
+async def email_alert_history() -> list[EmailDispatchRecord]:
+    """Return recent attack email dispatches (sent, simulated, throttled, failed)."""
+    notifier = _require_notifier()
+    return notifier.history()
+
+
+@app.post("/api/alerts/email/send", response_model=EmailAlertResponse)
+async def send_email_alert(req: EmailAlertRequest) -> EmailAlertResponse:
+    """Dispatch an attack notification email (live SMTP or transparent dry-run simulation)."""
+    notifier = _require_notifier()
+    return await notifier.send_alert(req)

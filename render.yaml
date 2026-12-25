@@ -2,7 +2,7 @@
 # Docs: https://render.com/docs/blueprint-spec
 services:
   - type: web
-    name: netguard-ai-backend
+    name: xyren-ndr-backend
     runtime: docker
     dockerfilePath: ./Dockerfile.backend
     plan: free

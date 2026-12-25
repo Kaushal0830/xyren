@@ -25,6 +25,26 @@ class Settings(BaseSettings):
     artifacts_dir: str = "artifacts"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
+    # SMTP email alerting (runs in simulated_dry_run when smtp_host is empty)
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = ""
+    smtp_use_tls: bool = True
+    smtp_use_ssl: bool = False
+    alert_email_to: str = ""
+    alert_email_cooldown_seconds: int = 60
+    alert_email_min_confidence: float = 0.75
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(self.smtp_host.strip())
+
+    @property
+    def effective_from_email(self) -> str:
+        return (self.smtp_from_email or self.smtp_user or "alerts@xyren.local").strip()
+
     @property
     def artifacts_path(self) -> Path:
         p = Path(self.artifacts_dir)

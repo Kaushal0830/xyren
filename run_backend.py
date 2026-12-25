@@ -27,7 +27,7 @@ def _is_port_in_use(host: str, port: int) -> bool:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Start the NetGuard AI FastAPI backend.")
+    parser = argparse.ArgumentParser(description="Start the Xyren NDR FastAPI backend.")
     parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000)")
     parser.add_argument(

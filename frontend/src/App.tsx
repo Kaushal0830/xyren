@@ -1,19 +1,32 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
+  AlertCircle,
   BarChart3,
+  Mail,
   Pause,
   Play,
+  Radar,
   RotateCcw,
   Shield,
   SkipForward,
 } from "lucide-react";
-import { fetchHealth, fetchMetrics, fetchReplayBatch, requestExplanation } from "./api";
+import {
+  fetchEmailStatus,
+  fetchHealth,
+  fetchMetrics,
+  fetchReplayBatch,
+  requestExplanation,
+  sendEmailAlert,
+} from "./api";
 import { AlertInspector } from "./components/AlertInspector";
 import { ModelDiagnostics } from "./components/ModelDiagnostics";
 import { TimelineChart } from "./components/TimelineChart";
 import type {
   AlertRecord,
+  EmailAlertResponse,
+  EmailDispatchRecord,
+  EmailStatusResponse,
   HealthResponse,
   MetricsApiResponse,
   ReplayFlowItem,
@@ -25,6 +38,13 @@ type ActiveTab = "replay" | "diagnostics";
 type AlertFilter = "ALL" | "DDoS" | "PortScan" | "BruteForce";
 
 const BATCH_SIZE = 8;
+
+const ROW_SEV_COLORS: Record<string, string> = {
+  DDoS: "var(--sev-critical)",
+  BruteForce: "var(--sev-high)",
+  PortScan: "var(--sev-medium)",
+  BENIGN: "var(--sev-normal)",
+};
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ActiveTab>("replay");
@@ -56,24 +76,56 @@ export const App: React.FC = () => {
   const [selectedSeqId, setSelectedSeqId] = useState<number | null>(null);
   const [alertFilter, setAlertFilter] = useState<AlertFilter>("ALL");
 
+  // Email alerting state
+  const [emailPanelOpen, setEmailPanelOpen] = useState<boolean>(false);
+  const [emailStatus, setEmailStatus] = useState<EmailStatusResponse | null>(null);
+  const [recipientEmail, setRecipientEmail] = useState<string>("");
+  const [autoEmailEnabled, setAutoEmailEnabled] = useState<boolean>(false);
+  const [emailHistory, setEmailHistory] = useState<EmailDispatchRecord[]>([]);
+  const [emailSendingSeqId, setEmailSendingSeqId] = useState<number | null>(null);
+
   const offsetRef = useRef(0);
   const tickRef = useRef(0);
   const latencySamplesRef = useRef<number[]>([]);
   const fetchingRef = useRef(false);
+  const autoEmailRef = useRef(false);
+  const recipientRef = useRef("");
+
+  useEffect(() => {
+    autoEmailRef.current = autoEmailEnabled;
+  }, [autoEmailEnabled]);
+
+  useEffect(() => {
+    recipientRef.current = recipientEmail;
+  }, [recipientEmail]);
+
+  const refreshEmailStatus = useCallback(() => {
+    fetchEmailStatus()
+      .then((st) => {
+        setEmailStatus(st);
+        setEmailHistory(st.recent_history);
+        setRecipientEmail((curr) => curr || st.default_recipient || "");
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     fetchHealth()
       .then((h) => {
         setHealth(h);
         setTotalFlows(h.replay_flows_available);
+        if (h.email_default_recipient) {
+          setRecipientEmail((curr) => curr || h.email_default_recipient);
+        }
         setApiError(null);
       })
       .catch((err) => {
         setApiError(
-          `Cannot reach FastAPI backend (${err instanceof Error ? err.message : String(err)}). Start uvicorn on port 8000.`
+          `Cannot reach FastAPI backend (${err instanceof Error ? err.message : String(err)}). Start run_backend.py on port 8000.`
         );
       });
-  }, []);
+    refreshEmailStatus();
+  }, [refreshEmailStatus]);
 
   useEffect(() => {
     if (activeTab === "diagnostics" && !metrics && !metricsLoading) {
@@ -86,7 +138,7 @@ export const App: React.FC = () => {
   }, [activeTab, metrics, metricsLoading]);
 
   const explainAlertAsync = useCallback(
-    async (item: ReplayFlowItem, bypassCache = false) => {
+    async (item: ReplayFlowItem, bypassCache = false, allowAutoEmail = true) => {
       try {
         const explanation = await requestExplanation({
           predicted_class: item.detection.predicted_class,
@@ -103,6 +155,19 @@ export const App: React.FC = () => {
               : a
           )
         );
+        // Optional auto-email dispatch (non-blocking, backend enforces per-class cooldown)
+        if (allowAutoEmail && autoEmailRef.current && recipientRef.current.trim()) {
+          void sendEmailAlert({
+            recipient: recipientRef.current.trim(),
+            detection: item.detection,
+            explanation,
+            context: item.context,
+            features: item.features,
+            force: false,
+          })
+            .then(() => refreshEmailStatus())
+            .catch(() => {});
+        }
       } catch {
         setAlerts((prev) =>
           prev.map((a) =>
@@ -113,7 +178,43 @@ export const App: React.FC = () => {
         );
       }
     },
-    []
+    [refreshEmailStatus]
+  );
+
+  const handleManualEmailAlert = useCallback(
+    async (alertRec: AlertRecord): Promise<EmailAlertResponse | null> => {
+      const targetEmail = recipientEmail.trim();
+      if (!targetEmail) {
+        setEmailPanelOpen(true);
+      }
+      setEmailSendingSeqId(alertRec.item.seq_id);
+      try {
+        const resp = await sendEmailAlert({
+          recipient: targetEmail || undefined,
+          detection: alertRec.item.detection,
+          explanation: alertRec.explanation,
+          context: alertRec.item.context,
+          features: alertRec.item.features,
+          force: true,
+        });
+        refreshEmailStatus();
+        return resp;
+      } catch (err) {
+        return {
+          status: "failed",
+          recipient: targetEmail,
+          subject: "",
+          body_preview: "",
+          delivery_mode: emailStatus?.delivery_mode ?? "simulated_dry_run",
+          sent_at_utc: new Date().toISOString(),
+          cooldown_remaining_seconds: null,
+          detail: err instanceof Error ? err.message : String(err),
+        };
+      } finally {
+        setEmailSendingSeqId(null);
+      }
+    },
+    [recipientEmail, refreshEmailStatus, emailStatus?.delivery_mode]
   );
 
   const stepReplay = useCallback(async () => {
@@ -233,11 +334,13 @@ export const App: React.FC = () => {
           : a
       )
     );
-    void explainAlertAsync(alertRec.item, true);
+    void explainAlertAsync(alertRec.item, true, false);
   };
 
   const totalProcessed = counts.BENIGN + counts.DDoS + counts.PortScan + counts.BruteForce;
   const totalAlerts = counts.DDoS + counts.PortScan + counts.BruteForce;
+  const alertRatePct = totalProcessed > 0 ? (totalAlerts / totalProcessed) * 100 : 0;
+
   const filteredAlerts =
     alertFilter === "ALL"
       ? alerts
@@ -247,267 +350,505 @@ export const App: React.FC = () => {
 
   const progressPct = totalFlows > 0 ? Math.min(100, (offset / totalFlows) * 100) : 0;
 
+  const toggleClassFilter = (target: AlertFilter) => {
+    setAlertFilter((prev) => (prev === target ? "ALL" : target));
+  };
+
+  const alertCountsByFilter: Record<AlertFilter, number> = {
+    ALL: alerts.length,
+    DDoS: alerts.filter((a) => a.item.detection.predicted_class === "DDoS").length,
+    BruteForce: alerts.filter((a) => a.item.detection.predicted_class === "BruteForce").length,
+    PortScan: alerts.filter((a) => a.item.detection.predicted_class === "PortScan").length,
+  };
+
   return (
-    <div className="app-shell">
-      {/* Header */}
-      <header className="top-header">
-        <div className="brand-block">
-          <div className="brand-icon">
-            <Shield size={22} />
-          </div>
-          <div>
-            <h1 className="brand-title">NetGuard AI &mdash; Network Traffic Anomaly Detector</h1>
-            <p className="brand-subtitle">
-              CICIDS2017 Hybrid IDS: XGBoost Inline Detection + Constrained Two-Line LLM Explanation Layer
-            </p>
-          </div>
-        </div>
+    <div className="console-root">
+      {/* Global SOC Top Navigation */}
+      <header className="top-nav">
+        <div className="top-nav-inner">
+          <div className="nav-left">
+            <div className="brand-mark">
+              <div className="brand-emblem">
+                <Shield size={15} strokeWidth={2.2} />
+              </div>
+              <div className="brand-name">
+                XYREN
+                <span className="brand-tag">NDR</span>
+              </div>
+            </div>
 
-        <div className="header-right">
-          {health && (
-            <>
-              <span className="status-pill" title="Loaded XGBoost detection model">
-                <span className="status-dot" />
-                ML: {health.model_version} ({health.feature_count} features)
-              </span>
-              <span className="status-pill" title="LLM explanation backend status">
-                <span className={`status-dot ${health.llm_mode === "live_llm" ? "" : "warn"}`} />
-                LLM: {health.llm_mode === "live_llm" ? `${health.llm_provider} live` : "template fallback"}
-              </span>
-            </>
-          )}
+            <div className="nav-divider" />
 
-          <div className="tab-group">
-            <button
-              className={`tab-btn ${activeTab === "replay" ? "active" : ""}`}
-              onClick={() => setActiveTab("replay")}
-            >
-              <Activity size={14} />
-              Live Traffic Replay
-            </button>
-            <button
-              className={`tab-btn ${activeTab === "diagnostics" ? "active" : ""}`}
-              onClick={() => setActiveTab("diagnostics")}
-            >
-              <BarChart3 size={14} />
-              Model Diagnostics &amp; FP Analysis
-            </button>
+            <nav className="nav-tabs" aria-label="Console views">
+              <button
+                className={`nav-tab ${activeTab === "replay" ? "active" : ""}`}
+                onClick={() => setActiveTab("replay")}
+              >
+                <Activity size={14} />
+                Traffic Monitor
+              </button>
+              <button
+                className={`nav-tab ${activeTab === "diagnostics" ? "active" : ""}`}
+                onClick={() => setActiveTab("diagnostics")}
+              >
+                <BarChart3 size={14} />
+                Model Diagnostics
+              </button>
+            </nav>
+          </div>
+
+          <div className="nav-right">
+            {health && (
+              <>
+                <span className="sys-chip" title="Inline XGBoost classifier">
+                  <span className="dot dot-ok" />
+                  ENGINE <strong>{health.model_version}</strong> ({health.feature_count}f)
+                </span>
+                <span className="sys-chip" title="Constrained explanation layer">
+                  <span className={`dot ${health.llm_mode === "live_llm" ? "dot-ok" : "dot-warn"}`} />
+                  ADVISOR{" "}
+                  <strong>
+                    {health.llm_mode === "live_llm" ? `${health.llm_provider.toUpperCase()} LIVE` : "TEMPLATE"}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  className={`sys-chip sys-chip-btn ${emailPanelOpen ? "active" : ""}`}
+                  onClick={() => setEmailPanelOpen((o) => !o)}
+                  title="Configure email attack alerts and view dispatch history"
+                >
+                  <Mail size={11} />
+                  EMAIL{" "}
+                  <strong>
+                    {health.email_mode === "smtp_live" ? "SMTP LIVE" : "DRY-RUN"}
+                    {emailStatus && emailStatus.sent_count > 0 ? ` (${emailStatus.sent_count})` : ""}
+                  </strong>
+                </button>
+              </>
+            )}
           </div>
         </div>
       </header>
 
-      {apiError && (
-        <div
-          className="card"
-          style={{
-            marginBottom: "16px",
-            borderColor: "rgba(244, 63, 94, 0.5)",
-            background: "rgba(244, 63, 94, 0.08)",
-            color: "#fecdd3",
-            fontSize: "0.85rem",
-          }}
-        >
-          {apiError}
-        </div>
-      )}
+      <main className="console-main">
+        {apiError && (
+          <div className="alert-banner" role="alert">
+            <AlertCircle size={15} />
+            <span>{apiError}</span>
+          </div>
+        )}
 
-      {activeTab === "replay" ? (
-        <>
-          {/* Replay Control Bar */}
-          <section className="control-bar">
-            <div className="control-buttons">
-              <button
-                className="btn btn-primary"
-                onClick={() => {
-                  if (!isPlaying && offset === 0) {
-                    void stepReplay();
-                  }
-                  setIsPlaying((p) => !p);
-                }}
-                disabled={!hasMore && offset > 0}
-              >
-                {isPlaying ? <Pause size={15} /> : <Play size={15} />}
-                {isPlaying ? "Pause Replay" : offset === 0 ? "Play Replay" : "Resume Replay"}
-              </button>
-
-              <button
-                className="btn"
-                onClick={() => void stepReplay()}
-                disabled={isFetchingBatch || !hasMore}
-              >
-                <SkipForward size={15} />
-                Step ({BATCH_SIZE} flows)
-              </button>
-
-              <button className="btn" onClick={handleReset}>
-                <RotateCcw size={15} />
-                Reset
-              </button>
-
-              <div className="speed-group">
-                <span style={{ fontSize: "0.74rem", color: "var(--text-muted)", marginRight: "4px" }}>
-                  Speed:
+        {emailPanelOpen && (
+          <section className="panel">
+            <div className="panel-header">
+              <div className="panel-title-group">
+                <Mail size={14} color="var(--accent-steel)" />
+                <h2 className="panel-title">Email Attack Alert Routing</h2>
+                <span className="panel-subtitle">
+                  {emailStatus?.smtp_configured
+                    ? `SMTP live · cooldown ${emailStatus.cooldown_seconds}s/class`
+                    : `simulated dry-run (set SMTP_HOST in .env for live delivery) · cooldown ${emailStatus?.cooldown_seconds ?? 60}s/class`}
                 </span>
-                {[1, 2, 4].map((s) => (
+              </div>
+              <button className="btn btn-ghost" onClick={() => setEmailPanelOpen(false)}>
+                Close
+              </button>
+            </div>
+            <div className="panel-body">
+              <div className="email-drawer-controls">
+                <div className="email-input-group">
+                  <label htmlFor="xyren-alert-email" className="telemetry-label">
+                    Recipient
+                  </label>
+                  <input
+                    id="xyren-alert-email"
+                    type="email"
+                    className="console-input"
+                    placeholder="soc-analyst@company.com"
+                    value={recipientEmail}
+                    onChange={(e) => setRecipientEmail(e.target.value)}
+                  />
                   <button
-                    key={s}
-                    className={`speed-btn ${speed === s ? "active" : ""}`}
-                    onClick={() => setSpeed(s)}
+                    type="button"
+                    className={`toggle-btn ${autoEmailEnabled ? "on" : ""}`}
+                    onClick={() => setAutoEmailEnabled((v) => !v)}
+                    title="Automatically email flagged attacks above confidence threshold (rate-limited per class)"
                   >
-                    {s}x
+                    <span className={`dot ${autoEmailEnabled ? "dot-ok" : "dot-idle"}`} />
+                    AUTO-EMAIL: {autoEmailEnabled ? "ON" : "OFF"}
                   </button>
-                ))}
+                </div>
+                <span className="sys-chip">
+                  MIN CONF <strong>{((emailStatus?.min_confidence ?? 0.75) * 100).toFixed(0)}%</strong> · DISPATCHED{" "}
+                  <strong>{emailStatus?.sent_count ?? 0}</strong>
+                </span>
               </div>
-            </div>
 
-            <div className="progress-block">
-              <div className="progress-track">
-                <div className="progress-fill" style={{ width: `${progressPct}%` }} />
-              </div>
-              <span className="mono" style={{ fontSize: "0.78rem", color: "var(--text-secondary)", whiteSpace: "nowrap" }}>
-                {offset} / {totalFlows || "—"} flows
-              </span>
-            </div>
-          </section>
-
-          {/* KPI Summary Cards */}
-          <section className="kpi-grid">
-            <div className="kpi-card" style={{ ["--accent" as string]: "var(--color-ml)" }}>
-              <div className="kpi-label">
-                <span>Flows Analyzed</span>
-                <span className="mono">{avgLatencyMs.toFixed(2)} ms</span>
-              </div>
-              <div className="kpi-value">{totalProcessed.toLocaleString()}</div>
-              <div className="kpi-sub">
-                {totalAlerts} flagged ({totalProcessed > 0 ? ((totalAlerts / totalProcessed) * 100).toFixed(1) : "0.0"}%)
-              </div>
-            </div>
-
-            <div className="kpi-card" style={{ ["--accent" as string]: "var(--color-benign)" }}>
-              <div className="kpi-label">Benign Traffic</div>
-              <div className="kpi-value" style={{ color: "#34d399" }}>
-                {counts.BENIGN.toLocaleString()}
-              </div>
-              <div className="kpi-sub">Passed inline without LLM call</div>
-            </div>
-
-            <div className="kpi-card" style={{ ["--accent" as string]: "var(--color-ddos)" }}>
-              <div className="kpi-label">DDoS Alerts</div>
-              <div className="kpi-value" style={{ color: "#fb7185" }}>
-                {counts.DDoS.toLocaleString()}
-              </div>
-              <div className="kpi-sub">SYN flood / volumetric bursts</div>
-            </div>
-
-            <div className="kpi-card" style={{ ["--accent" as string]: "var(--color-portscan)" }}>
-              <div className="kpi-label">PortScan Alerts</div>
-              <div className="kpi-value" style={{ color: "#fbbf24" }}>
-                {counts.PortScan.toLocaleString()}
-              </div>
-              <div className="kpi-sub">Short zero-payload port probes</div>
-            </div>
-
-            <div className="kpi-card" style={{ ["--accent" as string]: "var(--color-bruteforce)" }}>
-              <div className="kpi-label">BruteForce Alerts</div>
-              <div className="kpi-value" style={{ color: "#c084fc" }}>
-                {counts.BruteForce.toLocaleString()}
-              </div>
-              <div className="kpi-sub">SSH / FTP credential stuffing</div>
+              {emailHistory.length > 0 && (
+                <div style={{ marginTop: "12px", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-sm)", overflow: "hidden" }}>
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Status</th>
+                        <th>Class</th>
+                        <th>Recipient</th>
+                        <th>Subject</th>
+                        <th className="num-col">Time (UTC)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {emailHistory.slice(0, 6).map((rec, idx) => (
+                        <tr key={`${rec.sent_at_utc}-${idx}`}>
+                          <td>
+                            <span className={`dispatch-status dispatch-${rec.status}`}>{rec.status}</span>
+                          </td>
+                          <td>
+                            <span className={`class-badge badge-${rec.predicted_class}`}>{rec.predicted_class}</span>
+                          </td>
+                          <td className="mono" style={{ color: "var(--text-secondary)" }}>{rec.recipient}</td>
+                          <td style={{ color: "var(--text-primary)" }}>{rec.subject}</td>
+                          <td className="num-col" style={{ color: "var(--text-tertiary)" }}>
+                            {rec.sent_at_utc.split("T")[1]?.slice(0, 8) ?? rec.sent_at_utc}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </section>
+        )}
 
-          {/* Live Traffic Timeline */}
-          <TimelineChart buckets={buckets} />
+        {activeTab === "replay" ? (
+          <>
+            {/* Replay Command Strip */}
+            <section className="command-strip">
+              <div className="command-left">
+                <span className={`stream-badge ${isPlaying ? "live" : ""}`}>
+                  <span
+                    className={`dot ${
+                      isPlaying ? "dot-ok dot-pulse" : offset > 0 ? "dot-warn" : "dot-idle"
+                    }`}
+                  />
+                  {isPlaying ? "REPLAYING" : offset > 0 && !hasMore ? "COMPLETE" : offset > 0 ? "PAUSED" : "STANDBY"}
+                </span>
 
-          {/* Split Workspace: Alert Feed + Separated Inspector */}
-          <section className="workspace-grid">
-            <div className="card">
-              <div className="card-header">
-                <h3 className="card-title">Live Alert Feed ({filteredAlerts.length})</h3>
-                <div className="filter-row">
-                  {(["ALL", "DDoS", "PortScan", "BruteForce"] as const).map((f) => (
+                <button
+                  className="btn btn-primary"
+                  onClick={() => {
+                    if (!isPlaying && offset === 0) {
+                      void stepReplay();
+                    }
+                    setIsPlaying((p) => !p);
+                  }}
+                  disabled={!hasMore && offset > 0}
+                >
+                  {isPlaying ? <Pause size={13} /> : <Play size={13} />}
+                  {isPlaying ? "Pause" : offset === 0 ? "Start Replay" : "Resume"}
+                </button>
+
+                <button
+                  className="btn"
+                  onClick={() => void stepReplay()}
+                  disabled={isFetchingBatch || !hasMore}
+                >
+                  <SkipForward size={13} />
+                  Step +{BATCH_SIZE}
+                </button>
+
+                <button className="btn" onClick={handleReset} disabled={offset === 0 && !isPlaying}>
+                  <RotateCcw size={13} />
+                  Reset
+                </button>
+
+                <div className="segmented" role="group" aria-label="Replay speed">
+                  {[1, 2, 4].map((s) => (
                     <button
-                      key={f}
-                      className={`filter-pill ${alertFilter === f ? "active" : ""}`}
-                      onClick={() => setAlertFilter(f)}
+                      key={s}
+                      className={`segmented-btn ${speed === s ? "active" : ""}`}
+                      onClick={() => setSpeed(s)}
                     >
-                      {f}
+                      {s}x
                     </button>
                   ))}
                 </div>
               </div>
 
-              {filteredAlerts.length === 0 ? (
-                <div className="empty-state">
-                  {totalProcessed === 0
-                    ? "No flows replayed yet. Click Play Replay to start streaming CICIDS2017 traffic."
-                    : "No alerts matching this filter yet."}
+              <div className="command-right">
+                <span className="sys-chip" title="Mean XGBoost per-flow scoring latency">
+                  INFERENCE <strong>{avgLatencyMs.toFixed(2)} ms</strong>/flow
+                </span>
+                <div className="progress-wrap">
+                  <div className="progress-rail">
+                    <div className="progress-bar" style={{ width: `${progressPct}%` }} />
+                  </div>
+                  <span className="progress-meta">
+                    {offset} / {totalFlows || "—"} ({progressPct.toFixed(0)}%)
+                  </span>
                 </div>
-              ) : (
-                <div className="alert-list">
-                  {filteredAlerts.map((rec) => {
-                    const { item, explanation, explanationStatus } = rec;
-                    const isSelected = selectedAlert?.item.seq_id === item.seq_id;
-                    const isFp = item.ground_truth === "BENIGN";
-                    return (
+              </div>
+            </section>
+
+            {/* Unified 5-Column Telemetry Bar */}
+            <section className="telemetry-strip">
+              <div className="telemetry-cell">
+                <div className="telemetry-head">
+                  <span className="telemetry-label">Flows Inspected</span>
+                  <span className="sev-tag">INLINE ML</span>
+                </div>
+                <div className="telemetry-num-row">
+                  <span className="telemetry-num">{totalProcessed.toLocaleString()}</span>
+                  <span className="telemetry-pct">{alertRatePct.toFixed(1)}% flagged</span>
+                </div>
+                <div className="telemetry-sub">
+                  {totalAlerts.toLocaleString()} alerts · held-out CICIDS2017 stream
+                </div>
+                <div className="micro-bar">
+                  <div
+                    className="micro-bar-fill"
+                    style={{ width: `${progressPct}%`, background: "var(--accent-steel)" }}
+                  />
+                </div>
+              </div>
+
+              <div className="telemetry-cell">
+                <div className="telemetry-head">
+                  <span className="telemetry-label">
+                    <span className="dot dot-ok" />
+                    Benign Baseline
+                  </span>
+                  <span className="sev-tag">PASS</span>
+                </div>
+                <div className="telemetry-num-row">
+                  <span className="telemetry-num">{counts.BENIGN.toLocaleString()}</span>
+                  <span className="telemetry-pct">
+                    {totalProcessed > 0 ? `${((counts.BENIGN / totalProcessed) * 100).toFixed(1)}%` : "0.0%"}
+                  </span>
+                </div>
+                <div className="telemetry-sub">Cleared inline · zero LLM calls</div>
+                <div className="micro-bar">
+                  <div
+                    className="micro-bar-fill"
+                    style={{
+                      width: `${totalProcessed > 0 ? (counts.BENIGN / totalProcessed) * 100 : 0}%`,
+                      background: "var(--sev-normal)",
+                    }}
+                  />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className={`telemetry-cell clickable ${alertFilter === "DDoS" ? "active-filter" : ""}`}
+                style={{ ["--cell-accent" as string]: "var(--sev-critical)" }}
+                onClick={() => toggleClassFilter("DDoS")}
+                title="Click to filter threat queue by DDoS"
+              >
+                <div className="telemetry-head">
+                  <span className="telemetry-label">DDoS</span>
+                  <span className="sev-tag sev-tag-crit">CRITICAL</span>
+                </div>
+                <div className="telemetry-num-row">
+                  <span className="telemetry-num" style={{ color: counts.DDoS > 0 ? "#f38b8f" : undefined }}>
+                    {counts.DDoS.toLocaleString()}
+                  </span>
+                  <span className="telemetry-pct">
+                    {totalAlerts > 0 ? `${((counts.DDoS / totalAlerts) * 100).toFixed(0)}% of alerts` : "—"}
+                  </span>
+                </div>
+                <div className="telemetry-sub">SYN floods &amp; volumetric bursts</div>
+                <div className="micro-bar">
+                  <div
+                    className="micro-bar-fill"
+                    style={{
+                      width: `${totalAlerts > 0 ? (counts.DDoS / totalAlerts) * 100 : 0}%`,
+                      background: "var(--sev-critical)",
+                    }}
+                  />
+                </div>
+              </button>
+
+              <button
+                type="button"
+                className={`telemetry-cell clickable ${alertFilter === "BruteForce" ? "active-filter" : ""}`}
+                style={{ ["--cell-accent" as string]: "var(--sev-high)" }}
+                onClick={() => toggleClassFilter("BruteForce")}
+                title="Click to filter threat queue by BruteForce"
+              >
+                <div className="telemetry-head">
+                  <span className="telemetry-label">BruteForce</span>
+                  <span className="sev-tag sev-tag-high">HIGH</span>
+                </div>
+                <div className="telemetry-num-row">
+                  <span className="telemetry-num" style={{ color: counts.BruteForce > 0 ? "#f2aa74" : undefined }}>
+                    {counts.BruteForce.toLocaleString()}
+                  </span>
+                  <span className="telemetry-pct">
+                    {totalAlerts > 0 ? `${((counts.BruteForce / totalAlerts) * 100).toFixed(0)}% of alerts` : "—"}
+                  </span>
+                </div>
+                <div className="telemetry-sub">SSH / FTP credential stuffing</div>
+                <div className="micro-bar">
+                  <div
+                    className="micro-bar-fill"
+                    style={{
+                      width: `${totalAlerts > 0 ? (counts.BruteForce / totalAlerts) * 100 : 0}%`,
+                      background: "var(--sev-high)",
+                    }}
+                  />
+                </div>
+              </button>
+
+              <button
+                type="button"
+                className={`telemetry-cell clickable ${alertFilter === "PortScan" ? "active-filter" : ""}`}
+                style={{ ["--cell-accent" as string]: "var(--sev-medium)" }}
+                onClick={() => toggleClassFilter("PortScan")}
+                title="Click to filter threat queue by PortScan"
+              >
+                <div className="telemetry-head">
+                  <span className="telemetry-label">PortScan</span>
+                  <span className="sev-tag sev-tag-med">MEDIUM</span>
+                </div>
+                <div className="telemetry-num-row">
+                  <span className="telemetry-num" style={{ color: counts.PortScan > 0 ? "#ebd07a" : undefined }}>
+                    {counts.PortScan.toLocaleString()}
+                  </span>
+                  <span className="telemetry-pct">
+                    {totalAlerts > 0 ? `${((counts.PortScan / totalAlerts) * 100).toFixed(0)}% of alerts` : "—"}
+                  </span>
+                </div>
+                <div className="telemetry-sub">Low-payload reconnaissance probes</div>
+                <div className="micro-bar">
+                  <div
+                    className="micro-bar-fill"
+                    style={{
+                      width: `${totalAlerts > 0 ? (counts.PortScan / totalAlerts) * 100 : 0}%`,
+                      background: "var(--sev-medium)",
+                    }}
+                  />
+                </div>
+              </button>
+            </section>
+
+            {/* Traffic Telemetry Visualization */}
+            <TimelineChart buckets={buckets} />
+
+            {/* Split Operations Workspace: Threat Queue + Separated Inspector */}
+            <section className="workspace-split">
+              <div className="panel">
+                <div className="panel-header">
+                  <div className="panel-title-group">
+                    <Radar size={14} color="var(--sev-critical)" />
+                    <h2 className="panel-title">Threat Activity Queue</h2>
+                    <span className="panel-subtitle">{filteredAlerts.length} events</span>
+                  </div>
+
+                  <div className="filter-tabs" role="tablist" aria-label="Filter alerts by attack class">
+                    {(["ALL", "DDoS", "BruteForce", "PortScan"] as const).map((f) => (
                       <button
-                        key={item.seq_id}
-                        className={`alert-row ${isSelected ? "selected" : ""}`}
-                        onClick={() => setSelectedSeqId(item.seq_id)}
+                        key={f}
+                        role="tab"
+                        aria-selected={alertFilter === f}
+                        className={`filter-tab ${alertFilter === f ? "active" : ""}`}
+                        onClick={() => setAlertFilter(f)}
                       >
-                        <div className="alert-row-top">
-                          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                            <span className={`class-badge badge-${item.detection.predicted_class}`}>
-                              {item.detection.predicted_class}
-                            </span>
-                            <span className="mono" style={{ fontSize: "0.78rem", color: "#e2e8f0" }}>
-                              {(item.detection.confidence * 100).toFixed(1)}%
-                            </span>
-                            {isFp && (
-                              <span
-                                style={{
-                                  fontSize: "0.68rem",
-                                  padding: "1px 6px",
-                                  borderRadius: "4px",
-                                  background: "rgba(244,63,94,0.16)",
-                                  color: "#fda4af",
-                                }}
-                              >
-                                FP
-                              </span>
-                            )}
-                          </div>
-                          <span className="mono" style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
-                            #{item.seq_id} &middot; {item.context.timestamp.split(" ").pop()}
-                          </span>
-                        </div>
-
-                        <div className="alert-meta">
-                          {item.context.src_ip}:{item.context.src_port} &rarr; {item.context.dst_ip}:{item.context.dst_port}
-                          {" · "}
-                          {item.detection.inference_latency_ms.toFixed(2)} ms
-                        </div>
-
-                        <div className="alert-preview">
-                          {explanation
-                            ? explanation.what_happened
-                            : explanationStatus === "pending"
-                            ? "LLM explanation loading asynchronously..."
-                            : "Explanation unavailable"}
-                        </div>
+                        {f === "ALL" ? "All" : f}
+                        <span className="filter-count">{alertCountsByFilter[f]}</span>
                       </button>
-                    );
-                  })}
+                    ))}
+                  </div>
                 </div>
-              )}
-            </div>
 
-            <AlertInspector alert={selectedAlert} onRegenerate={handleRegenerate} />
-          </section>
-        </>
-      ) : (
-        <ModelDiagnostics data={metrics} loading={metricsLoading} />
-      )}
+                {filteredAlerts.length === 0 ? (
+                  <div className="empty-box" style={{ padding: "48px 20px" }}>
+                    <span>
+                      {totalProcessed === 0
+                        ? "No threat events recorded. Start Replay to monitor incoming network flows."
+                        : `No ${alertFilter === "ALL" ? "" : alertFilter + " "}alerts detected yet.`}
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    <div className="feed-col-headers">
+                      <span>Class</span>
+                      <span>Flow Endpoints</span>
+                      <span style={{ textAlign: "right" }}>Conf.</span>
+                      <span style={{ textAlign: "right" }}>Time</span>
+                    </div>
+                    <div className="alert-feed-scroll">
+                      {filteredAlerts.map((rec) => {
+                        const { item, explanation, explanationStatus } = rec;
+                        const isSelected = selectedAlert?.item.seq_id === item.seq_id;
+                        const isFp = item.ground_truth === "BENIGN";
+                        const pred = item.detection.predicted_class;
+                        const timeShort = item.context.timestamp.split(" ").pop() || `#${item.seq_id}`;
+
+                        return (
+                          <button
+                            key={item.seq_id}
+                            className={`alert-item ${isSelected ? "selected" : ""}`}
+                            style={{ ["--row-sev" as string]: ROW_SEV_COLORS[pred] }}
+                            onClick={() => setSelectedSeqId(item.seq_id)}
+                          >
+                            <div className="alert-item-grid">
+                              <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+                                <span className={`class-badge badge-${pred}`}>{pred}</span>
+                                {isFp && <span className="fp-chip" title="Held-out evaluation: Benign False Positive">FP</span>}
+                              </div>
+
+                              <div style={{ minWidth: 0 }}>
+                                <div className="alert-endpoint">
+                                  {item.context.src_ip}:{item.context.src_port} &rarr; {item.context.dst_ip}:
+                                  {item.context.dst_port}
+                                </div>
+                                <div className="alert-endpoint-sub">
+                                  Flow #{item.seq_id} &middot; {item.detection.inference_latency_ms.toFixed(2)} ms
+                                </div>
+                              </div>
+
+                              <div className="mono" style={{ textAlign: "right", fontSize: "0.76rem", fontWeight: 600 }}>
+                                {(item.detection.confidence * 100).toFixed(1)}%
+                              </div>
+
+                              <div className="mono" style={{ textAlign: "right", fontSize: "0.71rem", color: "var(--text-tertiary)" }}>
+                                {timeShort}
+                              </div>
+                            </div>
+
+                            <div className="alert-summary-line">
+                              {explanation ? (
+                                explanation.what_happened
+                              ) : explanationStatus === "pending" ? (
+                                <span style={{ color: "var(--text-tertiary)" }}>
+                                  Generating advisor triage summary...
+                                </span>
+                              ) : (
+                                <span style={{ color: "var(--text-tertiary)" }}>Advisor summary unavailable</span>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <AlertInspector
+                alert={selectedAlert}
+                onRegenerate={handleRegenerate}
+                recipientEmail={recipientEmail}
+                onSendEmail={handleManualEmailAlert}
+                emailSendingSeqId={emailSendingSeqId}
+              />
+            </section>
+          </>
+        ) : (
+          <ModelDiagnostics data={metrics} loading={metricsLoading} />
+        )}
+      </main>
     </div>
   );
 };

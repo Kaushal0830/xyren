@@ -1,10 +1,11 @@
-# NetGuard AI — CICIDS2017 Network Traffic Anomaly Detector
+# Xyren NDR — CICIDS2017 Network Traffic Anomaly Detector
 
-An end-to-end **hybrid AI network intrusion detection system (IDS)** built as a portfolio project for an AI Engineer role at a networking / security company.
+An end-to-end **hybrid AI network intrusion detection system (NDR/IDS)** built as a portfolio project for an AI Engineer role at a networking / security company.
 
 - **Inline Detection Engine (`XGBoost`):** Sub-millisecond, deterministic multi-class flow classification (`BENIGN`, `DDoS`, `PortScan`, `BruteForce`) on CICIDS2017 tabular flow telemetry, with native **TreeSHAP** per-alert feature attribution.
 - **Constrained Explanation Layer (`LLM`):** Asynchronous alert enrichment constrained to **explain and recommend only** in **strictly two lines** (*What happened* + *What the analyst should do*). It **never** makes or overrides the detection decision.
-- **SOC Replay Dashboard (`FastAPI` + `React`):** Replays held-out CICIDS2017 flows chronologically, displays live per-class counts and attack spikes, visually separates the XGBoost decision from the LLM explanation, and exposes full evaluation diagnostics (per-class P/R/F1, confusion matrix, and false-positive root-cause analysis).
+- **Async Email Attack Alerting (`SMTP`):** Sends structured incident emails (plain text + HTML) with per-class cooldown throttling against DDoS inbox storms, supporting real SMTP (Gmail/Outlook/SendGrid/etc.) plus a zero-config simulated dry-run mode.
+- **SOC Replay Dashboard (`FastAPI` + `React`):** Replays held-out CICIDS2017 flows chronologically, displays live per-class counts and attack spikes, visually separates the XGBoost decision from the LLM explanation, supports one-click or automatic email alerting, and exposes full evaluation diagnostics (per-class P/R/F1, confusion matrix, and false-positive root-cause analysis).
 
 ---
 
@@ -81,7 +82,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 2. Configure Optional LLM API Key
+### 2. Configure Optional LLM & SMTP Email Alerting
 
 Copy `.env.example` to `.env`:
 
@@ -89,8 +90,8 @@ Copy `.env.example` to `.env`:
 cp .env.example .env
 ```
 
-- Set **any one** of `OPENAI_API_KEY`, `GEMINI_API_KEY`, or `ANTHROPIC_API_KEY` in `.env` to enable live LLM explanations.
-- If no API key is configured, the backend automatically uses a clearly labeled **deterministic telemetry-grounded template fallback** (`source: "fallback_template"`) enforcing the exact same two-line contract so the entire project runs end-to-end out of the box.
+- **Live LLM Explanations (optional):** Set **any one** of `OPENAI_API_KEY`, `GEMINI_API_KEY`, or `ANTHROPIC_API_KEY` in `.env`. Without an API key, Xyren uses a clearly labeled deterministic telemetry-grounded template fallback (`source: "fallback_template"`).
+- **Live Email Attack Alerts (optional):** Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, and `ALERT_EMAIL_TO` in `.env` (for Gmail, use `smtp.gmail.com:587` with a Google App Password). Without `SMTP_HOST`, Xyren operates in transparent `simulated_dry_run` mode so you can inspect full generated incident emails and test cooldown throttling in the UI without credentials.
 
 ### 3. Train the XGBoost Model (or Use Included Artifacts)
 

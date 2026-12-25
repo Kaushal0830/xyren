@@ -1,121 +1,208 @@
-import React from "react";
+import React, { useState } from "react";
+import { Activity } from "lucide-react";
 import type { TimelineBucket } from "../types";
 
 interface Props {
   buckets: TimelineBucket[];
 }
 
+const SEGMENTS = [
+  { key: "BENIGN" as const, label: "Benign", color: "#264e41" },
+  { key: "PortScan" as const, label: "PortScan", color: "#d9a520" },
+  { key: "BruteForce" as const, label: "BruteForce", color: "#e07a2f" },
+  { key: "DDoS" as const, label: "DDoS", color: "#e5484d" },
+];
+
 export const TimelineChart: React.FC<Props> = ({ buckets }) => {
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+
+  const visible = buckets.slice(-56);
   const maxTotal = Math.max(
     8,
-    ...buckets.map((b) => b.BENIGN + b.DDoS + b.PortScan + b.BruteForce)
+    ...visible.map((b) => b.BENIGN + b.DDoS + b.PortScan + b.BruteForce)
   );
-  const visible = buckets.slice(-48);
-  const barWidth = 14;
-  const gap = 4;
-  const chartHeight = 110;
-  const width = Math.max(480, visible.length * (barWidth + gap) + 12);
+  const peakAlerts = visible.reduce(
+    (mx, b) => Math.max(mx, b.DDoS + b.PortScan + b.BruteForce),
+    0
+  );
+
+  const leftPad = 32;
+  const rightPad = 10;
+  const topPad = 10;
+  const chartHeight = 112;
+  const bottomPad = 22;
+  const slotWidth = 16;
+  const barWidth = 11;
+  const totalWidth = Math.max(640, leftPad + visible.length * slotWidth + rightPad);
+  const svgHeight = topPad + chartHeight + bottomPad;
+
+  const hovered = hoveredIdx !== null ? visible[hoveredIdx] ?? null : null;
+  const yTicks = [0, Math.round(maxTotal / 2), maxTotal];
 
   return (
-    <div className="card timeline-card">
-      <div className="card-header">
-        <h3 className="card-title">Live Flow Traffic Timeline (Chronological Replay)</h3>
-        <div className="legend-row">
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: "var(--color-benign)" }} />
-            Benign
+    <section className="panel">
+      <div className="panel-header">
+        <div className="panel-title-group">
+          <Activity size={14} color="var(--accent-steel)" />
+          <h2 className="panel-title">Flow Telemetry Timeline</h2>
+          <span className="panel-subtitle">
+            {visible.length > 0
+              ? `${visible.length} windows · peak ${peakAlerts} alerts/batch`
+              : "chronological CICIDS2017 stream"}
           </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: "var(--color-ddos)" }} />
-            DDoS
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: "var(--color-portscan)" }} />
-            PortScan
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch" style={{ background: "var(--color-bruteforce)" }} />
-            BruteForce
-          </span>
+        </div>
+
+        <div className="chart-legend">
+          {SEGMENTS.map((seg) => (
+            <span className="legend-item" key={seg.key}>
+              <span className="legend-box" style={{ background: seg.color }} />
+              {seg.label}
+            </span>
+          ))}
         </div>
       </div>
 
       {visible.length === 0 ? (
-        <div className="empty-state" style={{ padding: "24px 0" }}>
-          Press <strong>Play Replay</strong> or <strong>Step Batch</strong> to stream held-out CICIDS2017 flows through the XGBoost detector.
+        <div className="empty-box" style={{ padding: "28px 16px" }}>
+          <span>
+            Awaiting flow ingestion. Select <strong style={{ color: "var(--text-primary)" }}>Start Replay</strong> or{" "}
+            <strong style={{ color: "var(--text-primary)" }}>Step</strong> to score held-out CICIDS2017 traffic.
+          </span>
         </div>
       ) : (
-        <div style={{ width: "100%", overflowX: "auto" }}>
-          <svg
-            viewBox={`0 0 ${width} ${chartHeight + 22}`}
-            style={{ width: "100%", height: "136px", display: "block" }}
-            role="img"
-            aria-label="Traffic flow replay stacked bar chart"
-          >
-            {/* Subtle horizontal guide lines */}
-            {[0.25, 0.5, 0.75, 1.0].map((frac) => {
-              const y = chartHeight - frac * chartHeight;
-              return (
-                <line
-                  key={frac}
-                  x1={0}
-                  x2={width}
-                  y1={y}
-                  y2={y}
-                  stroke="#1c2840"
-                  strokeDasharray="3 4"
-                />
-              );
-            })}
+        <div className="chart-stage" onMouseLeave={() => setHoveredIdx(null)}>
+          {hovered && (
+            <div className="chart-tooltip">
+              <div className="chart-tooltip-head">
+                <span>Window #{hovered.tick}</span>
+                <span style={{ color: "var(--text-tertiary)", fontWeight: 400 }}>
+                  {hovered.timestamp.split(" ").pop()}
+                </span>
+              </div>
+              <div className="chart-tooltip-row">
+                <span style={{ color: "#f38b8f" }}>DDoS</span>
+                <strong>{hovered.DDoS}</strong>
+              </div>
+              <div className="chart-tooltip-row">
+                <span style={{ color: "#f2aa74" }}>BruteForce</span>
+                <strong>{hovered.BruteForce}</strong>
+              </div>
+              <div className="chart-tooltip-row">
+                <span style={{ color: "#ebd07a" }}>PortScan</span>
+                <strong>{hovered.PortScan}</strong>
+              </div>
+              <div className="chart-tooltip-row">
+                <span style={{ color: "#7ee2b8" }}>Benign</span>
+                <strong>{hovered.BENIGN}</strong>
+              </div>
+            </div>
+          )}
 
-            {visible.map((bucket, idx) => {
-              const x = idx * (barWidth + gap) + 6;
-              const segments: Array<{ key: string; count: number; color: string }> = [
-                { key: "BENIGN", count: bucket.BENIGN, color: "#10b981" },
-                { key: "DDoS", count: bucket.DDoS, color: "#f43f5e" },
-                { key: "PortScan", count: bucket.PortScan, color: "#f59e0b" },
-                { key: "BruteForce", count: bucket.BruteForce, color: "#a855f7" },
-              ];
-
-              let currentY = chartHeight;
-              return (
-                <g key={bucket.tick}>
-                  {segments.map((seg) => {
-                    if (seg.count <= 0) return null;
-                    const h = (seg.count / maxTotal) * (chartHeight - 6);
-                    currentY -= h;
-                    return (
-                      <rect
-                        key={seg.key}
-                        x={x}
-                        y={currentY}
-                        width={barWidth}
-                        height={Math.max(2, h)}
-                        rx={2}
-                        fill={seg.color}
-                        opacity={seg.key === "BENIGN" ? 0.55 : 0.95}
-                      >
-                        <title>{`Tick #${bucket.tick} (${bucket.timestamp}) — ${seg.key}: ${seg.count}`}</title>
-                      </rect>
-                    );
-                  })}
-                  {idx % 8 === 0 && (
+          <div style={{ width: "100%", overflowX: "auto" }}>
+            <svg
+              viewBox={`0 0 ${totalWidth} ${svgHeight}`}
+              style={{ width: "100%", height: "144px", display: "block" }}
+              role="img"
+              aria-label="Chronological network flow telemetry timeline"
+            >
+              {/* Horizontal Grid & Y-Axis Ticks */}
+              {yTicks.map((tickVal) => {
+                const y = topPad + chartHeight - (tickVal / maxTotal) * chartHeight;
+                return (
+                  <g key={tickVal}>
+                    <line
+                      x1={leftPad}
+                      x2={totalWidth - rightPad}
+                      y1={y}
+                      y2={y}
+                      stroke="#1b202b"
+                      strokeWidth={1}
+                    />
                     <text
-                      x={x}
-                      y={chartHeight + 15}
-                      fill="#64748b"
+                      x={leftPad - 7}
+                      y={y + 3}
+                      textAnchor="end"
+                      fill="#5a6578"
                       fontSize="9"
-                      fontFamily="monospace"
+                      fontFamily="IBM Plex Mono, monospace"
                     >
-                      #{bucket.tick}
+                      {tickVal}
                     </text>
-                  )}
-                </g>
-              );
-            })}
-          </svg>
+                  </g>
+                );
+              })}
+
+              {/* Stacked Bars */}
+              {visible.map((bucket, idx) => {
+                const slotX = leftPad + idx * slotWidth;
+                const barX = slotX + (slotWidth - barWidth) / 2;
+                const isHovered = hoveredIdx === idx;
+                const alertSum = bucket.DDoS + bucket.PortScan + bucket.BruteForce;
+                let currentY = topPad + chartHeight;
+
+                return (
+                  <g
+                    key={bucket.tick}
+                    onMouseEnter={() => setHoveredIdx(idx)}
+                    style={{ cursor: "crosshair" }}
+                  >
+                    {/* Hover column highlight */}
+                    <rect
+                      x={slotX}
+                      y={topPad}
+                      width={slotWidth}
+                      height={chartHeight}
+                      fill={isHovered ? "rgba(78, 161, 211, 0.08)" : "transparent"}
+                    />
+
+                    {SEGMENTS.map((seg) => {
+                      const val = bucket[seg.key];
+                      if (val <= 0) return null;
+                      const h = Math.max(2, (val / maxTotal) * chartHeight);
+                      currentY -= h;
+                      return (
+                        <rect
+                          key={seg.key}
+                          x={barX}
+                          y={currentY}
+                          width={barWidth}
+                          height={h}
+                          rx={1}
+                          fill={seg.color}
+                          opacity={isHovered ? 1 : seg.key === "BENIGN" ? 0.8 : 0.94}
+                        />
+                      );
+                    })}
+
+                    {/* Subtle anomaly marker dot above attack windows */}
+                    {alertSum > 0 && (
+                      <circle
+                        cx={barX + barWidth / 2}
+                        cy={Math.max(topPad + 3, currentY - 4)}
+                        r={1.7}
+                        fill="#e5484d"
+                      />
+                    )}
+
+                    {(idx === 0 || idx % 8 === 0 || idx === visible.length - 1) && (
+                      <text
+                        x={barX + barWidth / 2}
+                        y={topPad + chartHeight + 14}
+                        textAnchor="middle"
+                        fill={isHovered ? "#eef1f6" : "#5a6578"}
+                        fontSize="8.5"
+                        fontFamily="IBM Plex Mono, monospace"
+                      >
+                        #{bucket.tick}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
         </div>
       )}
-    </div>
+    </section>
   );
 };

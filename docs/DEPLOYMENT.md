@@ -1,4 +1,4 @@
-# Deployment Guide — NetGuard AI
+# Deployment Guide — Xyren NDR
 
 Everything needed to deploy this project is saved in the repository. Because the trained XGBoost model and held-out replay stream (`artifacts/*`, ~3.1 MB total) are committed alongside the code, you can deploy without running training in the cloud.
 
@@ -32,19 +32,19 @@ git push -u origin main
      - `GEMINI_API_KEY` (default model `gemini-2.5-flash`)
      - `ANTHROPIC_API_KEY` (default model `claude-3-5-haiku-latest`)
    - Leave `CORS_ORIGINS` as default for now — you'll add your Vercel URL in step 3.
-4. Once live, note your backend URL (e.g., `https://netguard-ai-backend.onrender.com`) and verify `https://<backend-url>/api/health` returns `{"status":"ok", ...}`.
+4. Once live, note your backend URL (e.g., `https://xyren-ndr-backend.onrender.com`) and verify `https://<backend-url>/api/health` returns `{"status":"ok", ...}`.
 
 ### 2. Deploy the React Dashboard on Vercel
 1. Go to [vercel.com](https://vercel.com) -> **Add New Project** -> import your GitHub repository.
 2. Set **Root Directory** to `frontend` (Vercel automatically reads [frontend/vercel.json](../frontend/vercel.json)).
 3. Add one Environment Variable:
-   - `VITE_API_URL` = `https://netguard-ai-backend.onrender.com` *(no trailing slash)*
-4. Click **Deploy** and note your live frontend URL (e.g., `https://netguard-ai.vercel.app`).
+   - `VITE_API_URL` = `https://xyren-ndr-backend.onrender.com` *(no trailing slash)*
+4. Click **Deploy** and note your live frontend URL (e.g., `https://xyren-ndr.vercel.app`).
 
 ### 3. Lock Down CORS on Render
 Back in Render -> **Environment**, update:
 ```text
-CORS_ORIGINS=https://netguard-ai.vercel.app,http://localhost:5173
+CORS_ORIGINS=https://xyren-ndr.vercel.app,http://localhost:5173
 ```
 Save changes (Render auto-restarts) and open your Vercel URL to run live traffic replay.
 
@@ -74,7 +74,7 @@ Requires Docker Desktop or Docker Engine + Compose plugin.
 - **Railway:** Connect GitHub repo -> select `Dockerfile.backend` -> set `CORS_ORIGINS` and optional LLM key.
 - **Google Cloud Run:**
   ```bash
-  gcloud run deploy netguard-backend \
+  gcloud run deploy xyren-backend \
     --source . \
     --region us-central1 \
     --allow-unauthenticated \

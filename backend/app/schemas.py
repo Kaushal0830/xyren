@@ -123,6 +123,50 @@ class HealthResponse(BaseModel):
     thresholds: dict[str, float]
     llm_provider: str
     llm_mode: Literal["live_llm", "fallback_template"]
+    email_mode: Literal["smtp_live", "simulated_dry_run"]
+    email_default_recipient: str = ""
     replay_flows_available: int
     artifacts_dir: str
     extra: dict[str, Any] = Field(default_factory=dict)
+
+
+class EmailAlertRequest(BaseModel):
+    recipient: str | None = None
+    detection: DetectionResult
+    explanation: AlertExplanation | None = None
+    context: FlowContext | None = None
+    features: dict[str, float] = Field(default_factory=dict)
+    force: bool = False
+
+
+class EmailDispatchRecord(BaseModel):
+    sent_at_utc: str
+    status: Literal["sent", "simulated", "throttled", "failed"]
+    predicted_class: AttackOrBenign
+    confidence: float
+    recipient: str
+    subject: str
+    delivery_mode: Literal["smtp_live", "simulated_dry_run"]
+    flow_id: str = "unknown"
+
+
+class EmailAlertResponse(BaseModel):
+    status: Literal["sent", "simulated", "throttled", "skipped", "failed"]
+    recipient: str
+    subject: str
+    body_preview: str
+    delivery_mode: Literal["smtp_live", "simulated_dry_run"]
+    sent_at_utc: str
+    cooldown_remaining_seconds: float | None = None
+    detail: str
+
+
+class EmailStatusResponse(BaseModel):
+    smtp_configured: bool
+    delivery_mode: Literal["smtp_live", "simulated_dry_run"]
+    default_recipient: str
+    from_email: str
+    cooldown_seconds: int
+    min_confidence: float
+    sent_count: int
+    recent_history: list[EmailDispatchRecord] = Field(default_factory=list)
