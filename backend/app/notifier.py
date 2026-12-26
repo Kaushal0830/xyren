@@ -66,7 +66,7 @@ def build_alert_email(
 
     subject = (
         f"[XYREN NDR][{severity}] {det.predicted_class} Alert "
-        f"({det.confidence * 100:.1f}% conf) — {src} -> {dst}"
+        f"({det.confidence * 100:.1f}% conf) - {src} -> {dst}"
     )
 
     drivers_lines = [

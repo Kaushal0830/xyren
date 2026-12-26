@@ -143,7 +143,8 @@ export const ModelDiagnostics: React.FC<Props> = ({ data, loading }) => {
             </span>
           </div>
           <div className="panel-body" style={{ padding: 0 }}>
-            <table className="data-table">
+            <div className="table-scroll">
+              <table className="data-table">
               <thead>
                 <tr>
                   <th>Class</th>
@@ -186,6 +187,7 @@ export const ModelDiagnostics: React.FC<Props> = ({ data, loading }) => {
                 })}
               </tbody>
             </table>
+            </div>
             <div
               style={{
                 padding: "10px 12px",
@@ -211,7 +213,8 @@ export const ModelDiagnostics: React.FC<Props> = ({ data, loading }) => {
             </div>
           </div>
           <div className="panel-body">
-            <table className="cm-table">
+            <div className="table-scroll">
+              <table className="cm-table">
               <thead>
                 <tr>
                   <th style={{ textAlign: "left", color: "var(--text-tertiary)" }}>TRUE \ PRED</th>
@@ -248,6 +251,7 @@ export const ModelDiagnostics: React.FC<Props> = ({ data, loading }) => {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         </section>
       </div>
@@ -286,7 +290,7 @@ export const ModelDiagnostics: React.FC<Props> = ({ data, loading }) => {
                       <span>Median Feature Overlap</span>
                       <span style={{ fontWeight: 400 }}>FP vs Benign vs Attack</span>
                     </div>
-                    <div style={{ border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-xs)", overflow: "hidden" }}>
+                    <div className="table-scroll" style={{ border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-xs)" }}>
                       <table className="data-table" style={{ fontSize: "0.7rem" }}>
                         <thead>
                           <tr>

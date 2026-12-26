@@ -616,7 +616,7 @@ export const FlowProbeLab: React.FC = () => {
                 <div className="section-label">
                   <span>Top TreeSHAP Feature Drivers</span>
                 </div>
-                <div style={{ border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-sm)", overflow: "hidden" }}>
+                <div className="table-scroll" style={{ border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-sm)" }}>
                   <table className="data-table">
                     <thead>
                       <tr>

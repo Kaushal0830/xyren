@@ -611,8 +611,16 @@ export const App: React.FC = () => {
                 </span>
               </div>
 
+              {emailStatus && emailStatus.delivery_mode === "simulated_dry_run" && (
+                <div className="email-feedback warn">
+                  <strong className="mono">DRY-RUN MODE ACTIVE:</strong> Emails are previewed here and not yet sent to
+                  your real inbox because <span className="mono">RESEND_API_KEY</span> is not set in Railway Variables.
+                  Add a free key from <span className="mono">resend.com</span> in Railway to enable live inbox delivery.
+                </div>
+              )}
+
               {emailHistory.length > 0 && (
-                <div style={{ marginTop: "12px", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-sm)", overflow: "hidden" }}>
+                <div className="table-scroll" style={{ marginTop: "12px", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-sm)" }}>
                   <table className="data-table">
                     <thead>
                       <tr>
@@ -1027,12 +1035,12 @@ export const App: React.FC = () => {
                             onClick={() => setSelectedSeqId(item.seq_id)}
                           >
                             <div className="alert-item-grid">
-                              <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+                              <div className="alert-col-class" style={{ display: "flex", alignItems: "center", gap: "5px", flexWrap: "wrap" }}>
                                 <span className={`class-badge badge-${pred}`}>{pred}</span>
                                 {isFp && <span className="fp-chip" title="Held-out evaluation: Benign False Positive">FP</span>}
                               </div>
 
-                              <div style={{ minWidth: 0 }}>
+                              <div className="alert-col-endpoints" style={{ minWidth: 0 }}>
                                 <div className="alert-endpoint">
                                   {item.context.src_ip}:{item.context.src_port} &rarr; {item.context.dst_ip}:
                                   {item.context.dst_port}
@@ -1042,11 +1050,11 @@ export const App: React.FC = () => {
                                 </div>
                               </div>
 
-                              <div className="mono" style={{ textAlign: "right", fontSize: "0.76rem", fontWeight: 600 }}>
+                              <div className="alert-col-conf mono" style={{ textAlign: "right", fontSize: "0.76rem", fontWeight: 600 }}>
                                 {(item.detection.confidence * 100).toFixed(1)}%
                               </div>
 
-                              <div className="mono" style={{ textAlign: "right", fontSize: "0.71rem", color: "var(--text-tertiary)" }}>
+                              <div className="alert-col-time mono" style={{ textAlign: "right", fontSize: "0.71rem", color: "var(--text-tertiary)" }}>
                                 {timeShort}
                               </div>
                             </div>
