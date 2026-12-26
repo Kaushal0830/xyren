@@ -1,5 +1,7 @@
 import type {
   AlertExplanation,
+  AnalyzeResponse,
+  CsvIngestResponse,
   DetectionResult,
   EmailAlertResponse,
   EmailStatusResponse,
@@ -8,6 +10,7 @@ import type {
   HealthResponse,
   MetricsApiResponse,
   ReplayBatchResponse,
+  StreamSummary,
   TrafficClass,
 } from "./types";
 
@@ -33,8 +36,49 @@ export function fetchMetrics(): Promise<MetricsApiResponse> {
   return requestJson<MetricsApiResponse>("/api/metrics");
 }
 
-export function fetchReplayBatch(offset: number, limit = 8): Promise<ReplayBatchResponse> {
-  return requestJson<ReplayBatchResponse>(`/api/replay/batch?offset=${offset}&limit=${limit}`);
+export function fetchReplayStreams(): Promise<StreamSummary[]> {
+  return requestJson<StreamSummary[]>("/api/replay/streams");
+}
+
+export function shuffleLiveStream(): Promise<StreamSummary> {
+  return requestJson<StreamSummary>("/api/replay/shuffle", { method: "POST" });
+}
+
+export function fetchReplayBatch(
+  offset: number,
+  limit = 8,
+  stream = "heldout_mixed"
+): Promise<ReplayBatchResponse> {
+  return requestJson<ReplayBatchResponse>(
+    `/api/replay/batch?offset=${offset}&limit=${limit}&stream=${encodeURIComponent(stream)}`
+  );
+}
+
+export function ingestRawCsv(payload: {
+  filename: string;
+  csv_text: string;
+  max_rows?: number;
+}): Promise<CsvIngestResponse> {
+  return requestJson<CsvIngestResponse>("/api/ingest/csv", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function analyzeFlow(payload: {
+  features: Record<string, number>;
+  context?: FlowContext | null;
+  explain_benign?: boolean;
+  bypass_cache?: boolean;
+}): Promise<AnalyzeResponse> {
+  return requestJson<AnalyzeResponse>("/api/analyze", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getSampleCsvDownloadUrl(): string {
+  return `${API_BASE}/api/ingest/sample-csv`;
 }
 
 export function requestExplanation(payload: {

@@ -105,6 +105,7 @@ class ReplayFlowItem(BaseModel):
 
 
 class ReplayBatchResponse(BaseModel):
+    stream_id: str = "heldout_mixed"
     offset: int
     limit: int
     returned: int
@@ -112,6 +113,36 @@ class ReplayBatchResponse(BaseModel):
     has_more: bool
     batch_inference_ms: float
     flows: list[ReplayFlowItem]
+
+
+class StreamSummary(BaseModel):
+    id: str
+    name: str
+    description: str
+    total_flows: int
+    ground_truth_counts: dict[str, int]
+    is_custom: bool = False
+
+
+class CsvIngestRequest(BaseModel):
+    filename: str = "uploaded_flows.csv"
+    csv_text: str = Field(..., min_length=10, max_length=5_500_000)
+    max_rows: int = Field(default=1500, ge=1, le=2000)
+
+
+class CsvIngestResponse(BaseModel):
+    stream_id: str
+    filename: str
+    raw_rows: int
+    clean_flows: int
+    dropped_inf_nan_rows: int
+    dropped_negative_rows: int
+    dropped_duplicate_rows: int
+    dropped_identifier_columns: list[str]
+    matched_feature_count: int
+    missing_features_defaulted: int
+    has_ground_truth_labels: bool
+    label_counts: dict[str, int]
 
 
 EmailDeliveryMode = Literal["resend_api", "smtp_live", "simulated_dry_run"]

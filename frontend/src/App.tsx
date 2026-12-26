@@ -3,38 +3,49 @@ import {
   Activity,
   AlertCircle,
   BarChart3,
+  Download,
+  FlaskConical,
   Mail,
   Pause,
   Play,
   Radar,
   RotateCcw,
   Shield,
+  Shuffle,
   SkipForward,
+  Upload,
 } from "lucide-react";
 import {
   fetchEmailStatus,
   fetchHealth,
   fetchMetrics,
   fetchReplayBatch,
+  fetchReplayStreams,
+  getSampleCsvDownloadUrl,
+  ingestRawCsv,
   requestExplanation,
   sendEmailAlert,
+  shuffleLiveStream,
 } from "./api";
 import { AlertInspector } from "./components/AlertInspector";
+import { FlowProbeLab } from "./components/FlowProbeLab";
 import { ModelDiagnostics } from "./components/ModelDiagnostics";
 import { TimelineChart } from "./components/TimelineChart";
 import type {
   AlertRecord,
+  CsvIngestResponse,
   EmailAlertResponse,
   EmailDispatchRecord,
   EmailStatusResponse,
   HealthResponse,
   MetricsApiResponse,
   ReplayFlowItem,
+  StreamSummary,
   TimelineBucket,
   TrafficClass,
 } from "./types";
 
-type ActiveTab = "replay" | "diagnostics";
+type ActiveTab = "replay" | "probe" | "diagnostics";
 type AlertFilter = "ALL" | "DDoS" | "PortScan" | "BruteForce";
 
 const BATCH_SIZE = 8;
@@ -53,13 +64,23 @@ export const App: React.FC = () => {
   const [metricsLoading, setMetricsLoading] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
 
-  // Replay state
+  // Replay & multi-stream state
+  const [streams, setStreams] = useState<StreamSummary[]>([]);
+  const [activeStreamId, setActiveStreamId] = useState<string>("heldout_mixed");
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState<number>(1);
   const [offset, setOffset] = useState<number>(0);
   const [totalFlows, setTotalFlows] = useState<number>(0);
   const [hasMore, setHasMore] = useState<boolean>(true);
   const [isFetchingBatch, setIsFetchingBatch] = useState<boolean>(false);
+
+  // Raw CSV ingestion drawer state
+  const [csvDrawerOpen, setCsvDrawerOpen] = useState<boolean>(false);
+  const [csvFilename, setCsvFilename] = useState<string>("");
+  const [csvText, setCsvText] = useState<string>("");
+  const [csvIngesting, setCsvIngesting] = useState<boolean>(false);
+  const [csvError, setCsvError] = useState<string | null>(null);
+  const [csvReport, setCsvReport] = useState<CsvIngestResponse | null>(null);
 
   // Counters & timeline
   const [counts, setCounts] = useState<Record<TrafficClass, number>>({
@@ -88,8 +109,13 @@ export const App: React.FC = () => {
   const tickRef = useRef(0);
   const latencySamplesRef = useRef<number[]>([]);
   const fetchingRef = useRef(false);
+  const activeStreamRef = useRef("heldout_mixed");
   const autoEmailRef = useRef(false);
   const recipientRef = useRef("");
+
+  useEffect(() => {
+    activeStreamRef.current = activeStreamId;
+  }, [activeStreamId]);
 
   useEffect(() => {
     autoEmailRef.current = autoEmailEnabled;
@@ -98,6 +124,18 @@ export const App: React.FC = () => {
   useEffect(() => {
     recipientRef.current = recipientEmail;
   }, [recipientEmail]);
+
+  const refreshStreams = useCallback(() => {
+    fetchReplayStreams()
+      .then((list) => {
+        setStreams(list);
+        const cur = list.find((s) => s.id === activeStreamRef.current);
+        if (cur) {
+          setTotalFlows(cur.total_flows);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const refreshEmailStatus = useCallback(() => {
     fetchEmailStatus()
@@ -124,8 +162,9 @@ export const App: React.FC = () => {
           `Cannot reach FastAPI backend (${err instanceof Error ? err.message : String(err)}). Start run_backend.py on port 8000.`
         );
       });
+    refreshStreams();
     refreshEmailStatus();
-  }, [refreshEmailStatus]);
+  }, [refreshEmailStatus, refreshStreams]);
 
   useEffect(() => {
     if (activeTab === "diagnostics" && !metrics && !metricsLoading) {
@@ -223,7 +262,7 @@ export const App: React.FC = () => {
     setIsFetchingBatch(true);
 
     try {
-      const batch = await fetchReplayBatch(offsetRef.current, BATCH_SIZE);
+      const batch = await fetchReplayBatch(offsetRef.current, BATCH_SIZE, activeStreamRef.current);
       setApiError(null);
       setTotalFlows(batch.total_flows);
       setHasMore(batch.has_more);
@@ -326,6 +365,68 @@ export const App: React.FC = () => {
     setSelectedSeqId(null);
   };
 
+  const handleSelectStream = (streamId: string) => {
+    handleReset();
+    activeStreamRef.current = streamId;
+    setActiveStreamId(streamId);
+    const meta = streams.find((s) => s.id === streamId);
+    if (meta) {
+      setTotalFlows(meta.total_flows);
+    }
+  };
+
+  const handleShuffleStream = async () => {
+    handleReset();
+    try {
+      const updated = await shuffleLiveStream();
+      activeStreamRef.current = updated.id;
+      setActiveStreamId(updated.id);
+      setTotalFlows(updated.total_flows);
+      refreshStreams();
+    } catch (err) {
+      setApiError(`Shuffle failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleCsvFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 5_200_000) {
+      setCsvError("File exceeds 5 MB limit. Slice the CSV (e.g., first 1,500 rows) and retry.");
+      return;
+    }
+    setCsvError(null);
+    setCsvFilename(file.name);
+    const text = await file.text();
+    setCsvText(text);
+  };
+
+  const handleIngestCsv = async () => {
+    if (!csvText.trim()) {
+      setCsvError("Choose a CICIDS2017 CSV file or paste raw CSV rows first.");
+      return;
+    }
+    setCsvIngesting(true);
+    setCsvError(null);
+    try {
+      const resp = await ingestRawCsv({
+        filename: csvFilename || "pasted_flows.csv",
+        csv_text: csvText,
+        max_rows: 1500,
+      });
+      setCsvReport(resp);
+      handleReset();
+      activeStreamRef.current = resp.stream_id;
+      setActiveStreamId(resp.stream_id);
+      setTotalFlows(resp.clean_flows);
+      refreshStreams();
+    } catch (err) {
+      setCsvError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCsvIngesting(false);
+    }
+  };
+
   const handleRegenerate = (alertRec: AlertRecord) => {
     setAlerts((prev) =>
       prev.map((a) =>
@@ -386,6 +487,13 @@ export const App: React.FC = () => {
               >
                 <Activity size={14} />
                 Traffic Monitor
+              </button>
+              <button
+                className={`nav-tab ${activeTab === "probe" ? "active" : ""}`}
+                onClick={() => setActiveTab("probe")}
+              >
+                <FlaskConical size={14} />
+                Flow Probe
               </button>
               <button
                 className={`nav-tab ${activeTab === "diagnostics" ? "active" : ""}`}
@@ -553,6 +661,44 @@ export const App: React.FC = () => {
                   {isPlaying ? "REPLAYING" : offset > 0 && !hasMore ? "COMPLETE" : offset > 0 ? "PAUSED" : "STANDBY"}
                 </span>
 
+                <select
+                  aria-label="Select traffic stream"
+                  className="console-select"
+                  value={activeStreamId}
+                  onChange={(e) => handleSelectStream(e.target.value)}
+                  title="Switch between traffic attack scenarios or uploaded raw CSV"
+                >
+                  {streams.length > 0 ? (
+                    streams.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.total_flows})
+                      </option>
+                    ))
+                  ) : (
+                    <option value="heldout_mixed">Held-Out Mixed</option>
+                  )}
+                </select>
+
+                {activeStreamId === "randomized_live" && (
+                  <button
+                    className="btn"
+                    onClick={() => void handleShuffleStream()}
+                    title="Generate a fresh randomized sequence of unseen flows"
+                  >
+                    <Shuffle size={13} />
+                    Shuffle
+                  </button>
+                )}
+
+                <button
+                  className={`btn ${csvDrawerOpen ? "btn-primary" : ""}`}
+                  onClick={() => setCsvDrawerOpen((v) => !v)}
+                  title="Upload or paste any raw CICIDS2017 CSV file to clean and score live"
+                >
+                  <Upload size={13} />
+                  Upload CSV
+                </button>
+
                 <button
                   className="btn btn-primary"
                   onClick={() => {
@@ -608,6 +754,75 @@ export const App: React.FC = () => {
                 </div>
               </div>
             </section>
+
+            {/* Live Raw CICIDS2017 CSV Ingestion Drawer */}
+            {csvDrawerOpen && (
+              <section className="panel">
+                <div className="panel-header">
+                  <div className="panel-title-group">
+                    <Upload size={14} color="var(--accent-steel)" />
+                    <h2 className="panel-title">Raw CICIDS2017 CSV Ingestion</h2>
+                    <span className="panel-subtitle">
+                      cleans Inf/NaN, neg-duration, duplicates &amp; strips IPs/ports live
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                    <a
+                      href={getSampleCsvDownloadUrl()}
+                      download="xyren_raw_cicids_sample.csv"
+                      className="btn"
+                      style={{ textDecoration: "none", padding: "4px 9px", fontSize: "0.72rem" }}
+                    >
+                      <Download size={12} />
+                      Download Raw Sample CSV
+                    </a>
+                    <button className="btn btn-ghost" onClick={() => setCsvDrawerOpen(false)}>
+                      Close
+                    </button>
+                  </div>
+                </div>
+                <div className="panel-body">
+                  <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", marginBottom: "10px" }}>
+                    <input
+                      type="file"
+                      accept=".csv,text/csv"
+                      onChange={(e) => void handleCsvFileChange(e)}
+                      style={{ fontSize: "0.75rem", color: "var(--text-secondary)" }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => void handleIngestCsv()}
+                      disabled={csvIngesting || !csvText.trim()}
+                    >
+                      <Upload size={13} />
+                      {csvIngesting ? "Cleaning & Loading..." : "Clean & Load into Replay"}
+                    </button>
+                    {csvFilename && <span className="sys-chip">FILE <strong>{csvFilename}</strong></span>}
+                  </div>
+
+                  <textarea
+                    className="csv-textarea"
+                    placeholder="Or paste raw CICIDS2017 CSV rows here (labeled or unlabeled — header row required)..."
+                    value={csvText}
+                    onChange={(e) => setCsvText(e.target.value)}
+                  />
+
+                  {csvError && <div className="email-feedback err">{csvError}</div>}
+
+                  {csvReport && (
+                    <div className="email-feedback ok">
+                      <strong className="mono">LOADED STREAM: {csvReport.filename}</strong> —{" "}
+                      {csvReport.raw_rows} raw rows &rarr; <strong>{csvReport.clean_flows} clean flows</strong>{" "}
+                      (dropped {csvReport.dropped_inf_nan_rows} Inf/NaN, {csvReport.dropped_negative_rows} neg-duration,{" "}
+                      {csvReport.dropped_duplicate_rows} duplicates; excluded {csvReport.dropped_identifier_columns.length}{" "}
+                      identifier cols; matched {csvReport.matched_feature_count} features). Click{" "}
+                      <strong>Start Replay</strong> above to score your uploaded stream live.
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
 
             {/* Unified 5-Column Telemetry Bar */}
             <section className="telemetry-strip">
@@ -864,6 +1079,8 @@ export const App: React.FC = () => {
               />
             </section>
           </>
+        ) : activeTab === "probe" ? (
+          <FlowProbeLab />
         ) : (
           <ModelDiagnostics data={metrics} loading={metricsLoading} />
         )}

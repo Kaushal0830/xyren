@@ -52,6 +52,7 @@ export interface ReplayFlowItem {
 }
 
 export interface ReplayBatchResponse {
+  stream_id: string;
   offset: number;
   limit: number;
   returned: number;
@@ -59,6 +60,36 @@ export interface ReplayBatchResponse {
   has_more: boolean;
   batch_inference_ms: number;
   flows: ReplayFlowItem[];
+}
+
+export interface StreamSummary {
+  id: string;
+  name: string;
+  description: string;
+  total_flows: number;
+  ground_truth_counts: Record<string, number>;
+  is_custom: boolean;
+}
+
+export interface CsvIngestResponse {
+  stream_id: string;
+  filename: string;
+  raw_rows: number;
+  clean_flows: number;
+  dropped_inf_nan_rows: number;
+  dropped_negative_rows: number;
+  dropped_duplicate_rows: number;
+  dropped_identifier_columns: string[];
+  matched_feature_count: number;
+  missing_features_defaulted: number;
+  has_ground_truth_labels: boolean;
+  label_counts: Record<string, number>;
+}
+
+export interface AnalyzeResponse {
+  context: FlowContext | null;
+  detection: DetectionResult;
+  explanation: AlertExplanation | null;
 }
 
 export type EmailDeliveryMode = "resend_api" | "smtp_live" | "simulated_dry_run";

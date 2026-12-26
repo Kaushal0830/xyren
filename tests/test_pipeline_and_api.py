@@ -230,3 +230,51 @@ def test_email_alert_notification_and_cooldown() -> None:
         hist_resp = client.get("/api/alerts/email/history")
         assert hist_resp.status_code == 200
         assert len(hist_resp.json()) >= 2
+
+
+def test_multistream_replay_and_raw_csv_ingestion() -> None:
+    with TestClient(app) as client:
+        # 1. Built-in scenario streams exist
+        streams_resp = client.get("/api/replay/streams")
+        assert streams_resp.status_code == 200
+        stream_ids = {s["id"] for s in streams_resp.json()}
+        assert {"heldout_mixed", "ddos_wave", "portscan_sweep", "bruteforce_campaign", "randomized_live"}.issubset(
+            stream_ids
+        )
+
+        # 2. Scenario stream returns real scored flows
+        ddos_batch = client.get("/api/replay/batch?offset=0&limit=10&stream=ddos_wave")
+        assert ddos_batch.status_code == 200
+        assert ddos_batch.json()["stream_id"] == "ddos_wave"
+        assert ddos_batch.json()["returned"] == 10
+
+        # 3. Shuffle endpoint generates a fresh randomized stream
+        shuf = client.post("/api/replay/shuffle")
+        assert shuf.status_code == 200
+        assert shuf.json()["id"] == "randomized_live"
+        assert shuf.json()["total_flows"] > 0
+
+        # 4. Download raw quirked sample CSV and ingest it live via /api/ingest/csv
+        sample_resp = client.get("/api/ingest/sample-csv")
+        assert sample_resp.status_code == 200
+        raw_csv = sample_resp.text
+        assert "Fwd Header Length.1" in raw_csv
+
+        ingest_resp = client.post(
+            "/api/ingest/csv",
+            json={"filename": "demo_interview.csv", "csv_text": raw_csv, "max_rows": 500},
+        )
+        assert ingest_resp.status_code == 200
+        rep = ingest_resp.json()
+        assert rep["stream_id"] == "uploaded_csv"
+        assert rep["dropped_inf_nan_rows"] >= 2
+        assert rep["dropped_negative_rows"] >= 1
+        assert rep["dropped_duplicate_rows"] >= 2
+        assert "Source IP" in rep["dropped_identifier_columns"]
+        assert rep["clean_flows"] > 0
+
+        # 5. Uploaded stream is immediately replayable
+        up_batch = client.get("/api/replay/batch?offset=0&limit=8&stream=uploaded_csv")
+        assert up_batch.status_code == 200
+        assert up_batch.json()["stream_id"] == "uploaded_csv"
+        assert up_batch.json()["returned"] == 8

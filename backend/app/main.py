@@ -23,7 +23,7 @@ if _REPO_ROOT not in sys.path:
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.app.config import settings
@@ -35,6 +35,8 @@ from backend.app.schemas import (
     AlertExplanation,
     AnalyzeRequest,
     AnalyzeResponse,
+    CsvIngestRequest,
+    CsvIngestResponse,
     DetectionResult,
     EmailAlertRequest,
     EmailAlertResponse,
@@ -44,6 +46,7 @@ from backend.app.schemas import (
     HealthResponse,
     PredictRequest,
     ReplayBatchResponse,
+    StreamSummary,
 )
 
 
@@ -207,21 +210,65 @@ async def analyze_flow(req: AnalyzeRequest) -> AnalyzeResponse:
     )
 
 
-@app.get("/api/replay/info")
-async def replay_info() -> dict[str, Any]:
+@app.get("/api/replay/streams", response_model=list[StreamSummary])
+async def replay_streams() -> list[StreamSummary]:
+    """List all built-in held-out traffic scenarios plus any uploaded custom CSV stream."""
     replay_store = _require_replay()
-    return replay_store.info()
+    return replay_store.list_streams()
+
+
+@app.post("/api/replay/shuffle", response_model=StreamSummary)
+async def replay_shuffle() -> StreamSummary:
+    """Generate a freshly shuffled unseen flow ordering for `randomized_live`."""
+    replay_store = _require_replay()
+    return replay_store.shuffle_randomized_stream()
+
+
+@app.get("/api/replay/info")
+async def replay_info(stream: str = Query("heldout_mixed")) -> dict[str, Any]:
+    replay_store = _require_replay()
+    return replay_store.info(stream_id=stream)
 
 
 @app.get("/api/replay/batch", response_model=ReplayBatchResponse)
 async def replay_batch(
     offset: int = Query(0, ge=0),
     limit: int = Query(8, ge=1, le=50),
+    stream: str = Query("heldout_mixed"),
 ) -> ReplayBatchResponse:
-    """Replay chronological held-out CICIDS2017 flows with live XGBoost inference."""
+    """Replay chronological or scenario-specific CICIDS2017 flows with live XGBoost inference."""
     detector = _require_detector()
     replay_store = _require_replay()
-    return replay_store.get_batch(offset=offset, limit=limit, detector=detector)
+    return replay_store.get_batch(offset=offset, limit=limit, detector=detector, stream_id=stream)
+
+
+@app.post("/api/ingest/csv", response_model=CsvIngestResponse)
+async def ingest_raw_csv(req: CsvIngestRequest) -> CsvIngestResponse:
+    """Clean and load any raw CICIDS2017-schema CSV into the live `uploaded_csv` replay stream."""
+    detector = _require_detector()
+    replay_store = _require_replay()
+    try:
+        return replay_store.ingest_raw_csv(
+            filename=req.filename,
+            csv_text=req.csv_text,
+            feature_names=detector.feature_names,
+            max_rows=req.max_rows,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/ingest/sample-csv", response_class=PlainTextResponse)
+async def download_sample_raw_csv() -> PlainTextResponse:
+    """Return a downloadable 45-row raw CICIDS2017 CSV (with quirks) for live upload demos."""
+    detector = _require_detector()
+    replay_store = _require_replay()
+    csv_body = replay_store.build_sample_raw_csv(detector.feature_names, n_rows=40)
+    return PlainTextResponse(
+        content=csv_body,
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="xyren_raw_cicids_sample.csv"'},
+    )
 
 
 @app.get("/api/alerts/email/status", response_model=EmailStatusResponse)
