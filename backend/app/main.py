@@ -23,6 +23,8 @@ if _REPO_ROOT not in sys.path:
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from backend.app.config import settings
 from backend.app.detector import TrafficDetector
@@ -109,8 +111,18 @@ def _require_notifier() -> EmailAlertNotifier:
     return state.notifier
 
 
-@app.get("/")
-async def root() -> dict[str, str]:
+_FRONTEND_DIST = Path(_REPO_ROOT) / "frontend" / "dist"
+_FRONTEND_INDEX = _FRONTEND_DIST / "index.html"
+_FRONTEND_ASSETS = _FRONTEND_DIST / "assets"
+
+if _FRONTEND_ASSETS.is_dir():
+    app.mount("/assets", StaticFiles(directory=str(_FRONTEND_ASSETS)), name="frontend-assets")
+
+
+@app.get("/", response_model=None)
+async def root() -> FileResponse | dict[str, str]:
+    if _FRONTEND_INDEX.is_file():
+        return FileResponse(str(_FRONTEND_INDEX))
     return {
         "service": "Xyren NDR — Network Traffic Anomaly Detector",
         "health": "/api/health",
