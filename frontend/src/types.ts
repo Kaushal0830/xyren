@@ -61,6 +61,8 @@ export interface ReplayBatchResponse {
   flows: ReplayFlowItem[];
 }
 
+export type EmailDeliveryMode = "resend_api" | "smtp_live" | "simulated_dry_run";
+
 export interface HealthResponse {
   status: string;
   model_loaded: boolean;
@@ -70,7 +72,7 @@ export interface HealthResponse {
   thresholds: Record<string, number>;
   llm_provider: string;
   llm_mode: "live_llm" | "fallback_template";
-  email_mode: "smtp_live" | "simulated_dry_run";
+  email_mode: EmailDeliveryMode;
   email_default_recipient: string;
   replay_flows_available: number;
   artifacts_dir: string;
@@ -84,7 +86,7 @@ export interface EmailDispatchRecord {
   confidence: number;
   recipient: string;
   subject: string;
-  delivery_mode: "smtp_live" | "simulated_dry_run";
+  delivery_mode: EmailDeliveryMode;
   flow_id: string;
 }
 
@@ -93,7 +95,7 @@ export interface EmailAlertResponse {
   recipient: string;
   subject: string;
   body_preview: string;
-  delivery_mode: "smtp_live" | "simulated_dry_run";
+  delivery_mode: EmailDeliveryMode;
   sent_at_utc: string;
   cooldown_remaining_seconds: number | null;
   detail: string;
@@ -101,16 +103,15 @@ export interface EmailAlertResponse {
 
 export interface EmailStatusResponse {
   smtp_configured: boolean;
-  delivery_mode: "smtp_live" | "simulated_dry_run";
+  delivery_mode: EmailDeliveryMode;
   default_recipient: string;
+  recipient_locked: boolean;
   from_email: string;
   cooldown_seconds: number;
   min_confidence: number;
-  sent_count: intOrNumber;
+  sent_count: number;
   recent_history: EmailDispatchRecord[];
 }
-
-type intOrNumber = number;
 
 export interface AlertRecord {
   item: ReplayFlowItem;

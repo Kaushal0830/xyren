@@ -25,7 +25,10 @@ class Settings(BaseSettings):
     artifacts_dir: str = "artifacts"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
-    # SMTP email alerting (runs in simulated_dry_run when smtp_host is empty)
+    # Email alerting: Resend HTTPS API (works on Railway Free/Hobby) or direct SMTP (local/VPS/Pro)
+    resend_api_key: str = ""
+    resend_from_email: str = "Xyren NDR <onboarding@resend.dev>"
+
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_user: str = ""
@@ -33,16 +36,29 @@ class Settings(BaseSettings):
     smtp_from_email: str = ""
     smtp_use_tls: bool = True
     smtp_use_ssl: bool = False
+
     alert_email_to: str = ""
+    alert_email_lock_recipient: bool = False
     alert_email_cooldown_seconds: int = 60
     alert_email_min_confidence: float = 0.75
 
     @property
+    def resend_configured(self) -> bool:
+        return bool(self.resend_api_key.strip())
+
+    @property
     def smtp_configured(self) -> bool:
-        return bool(self.smtp_host.strip())
+        host = self.smtp_host.strip()
+        if not host:
+            return False
+        if host in ("localhost", "127.0.0.1"):
+            return True
+        return bool(self.smtp_password.strip())
 
     @property
     def effective_from_email(self) -> str:
+        if self.resend_configured:
+            return self.resend_from_email.strip()
         return (self.smtp_from_email or self.smtp_user or "alerts@xyren.local").strip()
 
     @property

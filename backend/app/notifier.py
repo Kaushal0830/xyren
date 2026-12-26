@@ -23,6 +23,8 @@ import re
 import smtplib
 import time
 
+import httpx
+
 from backend.app.config import Settings
 from backend.app.schemas import (
     EmailAlertRequest,
@@ -47,7 +49,11 @@ def is_valid_email(addr: str) -> bool:
     return bool(addr and EMAIL_RE.match(addr.strip()))
 
 
-def build_alert_email(req: EmailAlertRequest, from_addr: str, to_addr: str) -> tuple[EmailMessage, str, str]:
+def build_alert_email(
+    req: EmailAlertRequest,
+    from_addr: str,
+    to_addr: str,
+) -> tuple[EmailMessage, str, str, str]:
     """Build a structured RFC-5322 email (plain text + HTML) keeping ML verdict & LLM advice separated."""
     det = req.detection
     exp = req.explanation
@@ -170,11 +176,11 @@ def build_alert_email(req: EmailAlertRequest, from_addr: str, to_addr: str) -> t
     msg["To"] = to_addr
     msg.set_content(plain_body)
     msg.add_alternative(html_body, subtype="html")
-    return msg, subject, plain_body
+    return msg, subject, plain_body, html_body
 
 
 class EmailAlertNotifier:
-    """Rate-limited, async SMTP email alert dispatcher with transparent dry-run fallback."""
+    """Rate-limited, async email alert dispatcher (Resend HTTPS API, SMTP, or dry-run)."""
 
     def __init__(self, cfg: Settings) -> None:
         self.cfg = cfg
@@ -184,13 +190,26 @@ class EmailAlertNotifier:
 
     @property
     def delivery_mode(self) -> str:
-        return "smtp_live" if self.cfg.smtp_configured else "simulated_dry_run"
+        if self.cfg.resend_configured:
+            return "resend_api"
+        if self.cfg.smtp_configured:
+            return "smtp_live"
+        return "simulated_dry_run"
+
+    @property
+    def is_live_delivery(self) -> bool:
+        return self.delivery_mode in ("resend_api", "smtp_live")
+
+    @property
+    def recipient_locked(self) -> bool:
+        return bool(self.cfg.alert_email_lock_recipient and self.cfg.alert_email_to.strip())
 
     def status(self) -> EmailStatusResponse:
         return EmailStatusResponse(
-            smtp_configured=self.cfg.smtp_configured,
+            smtp_configured=self.is_live_delivery,
             delivery_mode=self.delivery_mode,  # type: ignore[arg-type]
             default_recipient=self.cfg.alert_email_to.strip(),
+            recipient_locked=self.recipient_locked,
             from_email=self.cfg.effective_from_email,
             cooldown_seconds=self.cfg.alert_email_cooldown_seconds,
             min_confidence=self.cfg.alert_email_min_confidence,
@@ -200,6 +219,34 @@ class EmailAlertNotifier:
 
     def history(self) -> list[EmailDispatchRecord]:
         return list(self._history)
+
+    async def _send_resend_async(
+        self,
+        *,
+        from_addr: str,
+        to_addr: str,
+        subject: str,
+        plain_body: str,
+        html_body: str,
+    ) -> str:
+        url = "https://api.resend.com/emails"
+        headers = {
+            "Authorization": f"Bearer {self.cfg.resend_api_key.strip()}",
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "from": from_addr,
+            "to": [to_addr],
+            "subject": subject,
+            "text": plain_body,
+            "html": html_body,
+        }
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            resp = await client.post(url, headers=headers, json=payload)
+            if resp.status_code >= 400:
+                raise RuntimeError(f"Resend HTTP {resp.status_code}: {resp.text[:220]}")
+            data = resp.json()
+            return str(data.get("id", "queued"))
 
     def _send_smtp_sync(self, msg: EmailMessage) -> None:
         timeout = 12
@@ -221,7 +268,10 @@ class EmailAlertNotifier:
     async def send_alert(self, req: EmailAlertRequest) -> EmailAlertResponse:
         now_utc = datetime.now(timezone.utc).isoformat()
         det = req.detection
-        recipient = (req.recipient or self.cfg.alert_email_to or "").strip()
+        if self.recipient_locked:
+            recipient = self.cfg.alert_email_to.strip()
+        else:
+            recipient = (req.recipient or self.cfg.alert_email_to or "").strip()
 
         if not det.is_attack and not req.force:
             return EmailAlertResponse(
@@ -289,7 +339,67 @@ class EmailAlertNotifier:
                     detail=f"Per-class cooldown active for {det.predicted_class} ({remaining}s remaining).",
                 )
 
-        msg, subject, plain_body = build_alert_email(req, self.cfg.effective_from_email, recipient)
+        msg, subject, plain_body, html_body = build_alert_email(
+            req,
+            self.cfg.effective_from_email,
+            recipient,
+        )
+
+        if self.cfg.resend_configured:
+            try:
+                msg_id = await self._send_resend_async(
+                    from_addr=self.cfg.effective_from_email,
+                    to_addr=recipient,
+                    subject=subject,
+                    plain_body=plain_body,
+                    html_body=html_body,
+                )
+                self._last_sent_mono[det.predicted_class] = now_mono
+                self._sent_count += 1
+                self._history.appendleft(
+                    EmailDispatchRecord(
+                        sent_at_utc=now_utc,
+                        status="sent",
+                        predicted_class=det.predicted_class,
+                        confidence=det.confidence,
+                        recipient=recipient,
+                        subject=subject,
+                        delivery_mode="resend_api",
+                        flow_id=req.context.flow_id if req.context else "unknown",
+                    )
+                )
+                return EmailAlertResponse(
+                    status="sent",
+                    recipient=recipient,
+                    subject=subject,
+                    body_preview=plain_body,
+                    delivery_mode="resend_api",
+                    sent_at_utc=now_utc,
+                    detail=f"Real email delivered to {recipient} via Resend HTTPS API (id: {msg_id}).",
+                )
+            except Exception as exc:
+                logger.warning("Resend alert delivery failed for %s: %s", recipient, exc)
+                self._history.appendleft(
+                    EmailDispatchRecord(
+                        sent_at_utc=now_utc,
+                        status="failed",
+                        predicted_class=det.predicted_class,
+                        confidence=det.confidence,
+                        recipient=recipient,
+                        subject=subject,
+                        delivery_mode="resend_api",
+                        flow_id=req.context.flow_id if req.context else "unknown",
+                    )
+                )
+                return EmailAlertResponse(
+                    status="failed",
+                    recipient=recipient,
+                    subject=subject,
+                    body_preview=plain_body,
+                    delivery_mode="resend_api",
+                    sent_at_utc=now_utc,
+                    detail=f"Resend delivery error: {exc}",
+                )
 
         if self.cfg.smtp_configured:
             try:
@@ -364,7 +474,7 @@ class EmailAlertNotifier:
             delivery_mode="simulated_dry_run",
             sent_at_utc=now_utc,
             detail=(
-                "Simulated dry-run (SMTP_HOST not set in .env). "
-                "Configure SMTP_HOST, SMTP_USER, and SMTP_PASSWORD to send real emails."
+                "Simulated dry-run (neither RESEND_API_KEY nor SMTP credentials set). "
+                "Add RESEND_API_KEY (recommended on Railway) or SMTP_* in environment variables for real email delivery."
             ),
         )

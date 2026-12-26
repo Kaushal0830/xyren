@@ -135,7 +135,7 @@ def test_email_alert_notification_and_cooldown() -> None:
         status_resp = client.get("/api/alerts/email/status")
         assert status_resp.status_code == 200
         st = status_resp.json()
-        assert st["delivery_mode"] in ("smtp_live", "simulated_dry_run")
+        assert st["delivery_mode"] in ("resend_api", "smtp_live", "simulated_dry_run")
 
         fake_attack = {
             "decided_by": "xgboost_classifier",

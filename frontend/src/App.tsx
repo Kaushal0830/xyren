@@ -417,10 +417,21 @@ export const App: React.FC = () => {
                   onClick={() => setEmailPanelOpen((o) => !o)}
                   title="Configure email attack alerts and view dispatch history"
                 >
+                  <span
+                    className={`dot ${
+                      health.email_mode === "resend_api" || health.email_mode === "smtp_live"
+                        ? "dot-ok"
+                        : "dot-warn"
+                    }`}
+                  />
                   <Mail size={11} />
                   EMAIL{" "}
                   <strong>
-                    {health.email_mode === "smtp_live" ? "SMTP LIVE" : "DRY-RUN"}
+                    {health.email_mode === "resend_api"
+                      ? "RESEND LIVE"
+                      : health.email_mode === "smtp_live"
+                      ? "SMTP LIVE"
+                      : "DRY-RUN"}
                     {emailStatus && emailStatus.sent_count > 0 ? ` (${emailStatus.sent_count})` : ""}
                   </strong>
                 </button>
@@ -445,9 +456,11 @@ export const App: React.FC = () => {
                 <Mail size={14} color="var(--accent-steel)" />
                 <h2 className="panel-title">Email Attack Alert Routing</h2>
                 <span className="panel-subtitle">
-                  {emailStatus?.smtp_configured
+                  {emailStatus?.delivery_mode === "resend_api"
+                    ? `Resend HTTPS live · cooldown ${emailStatus.cooldown_seconds}s/class`
+                    : emailStatus?.delivery_mode === "smtp_live"
                     ? `SMTP live · cooldown ${emailStatus.cooldown_seconds}s/class`
-                    : `simulated dry-run (set SMTP_HOST in .env for live delivery) · cooldown ${emailStatus?.cooldown_seconds ?? 60}s/class`}
+                    : `simulated dry-run (add RESEND_API_KEY in Railway for live emails) · cooldown ${emailStatus?.cooldown_seconds ?? 60}s/class`}
                 </span>
               </div>
               <button className="btn btn-ghost" onClick={() => setEmailPanelOpen(false)}>
@@ -465,7 +478,13 @@ export const App: React.FC = () => {
                     type="email"
                     className="console-input"
                     placeholder="soc-analyst@company.com"
-                    value={recipientEmail}
+                    value={emailStatus?.recipient_locked ? emailStatus.default_recipient : recipientEmail}
+                    readOnly={Boolean(emailStatus?.recipient_locked)}
+                    title={
+                      emailStatus?.recipient_locked
+                        ? "Recipient locked by server policy (ALERT_EMAIL_LOCK_RECIPIENT=true)"
+                        : "Enter recipient email address"
+                    }
                     onChange={(e) => setRecipientEmail(e.target.value)}
                   />
                   <button
