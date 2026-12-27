@@ -1,38 +1,66 @@
-# Xyren NDR — CICIDS2017 Network Traffic Anomaly Detector
+# Xyren NDR — AI Network Traffic Anomaly Detector
 
-An end-to-end **hybrid AI network intrusion detection system (NDR/IDS)** built as a portfolio project for an AI Engineer role at a networking / security company.
+**Live Demo:** https://xyren-ndr-production.up.railway.app  
+**API Docs (Swagger):** https://xyren-ndr-production.up.railway.app/docs  
+**Health Check:** https://xyren-ndr-production.up.railway.app/api/health
 
-- **Inline Detection Engine (`XGBoost`):** Sub-millisecond, deterministic multi-class flow classification (`BENIGN`, `DDoS`, `PortScan`, `BruteForce`) on CICIDS2017 tabular flow telemetry, with native **TreeSHAP** per-alert feature attribution.
-- **Constrained Explanation Layer (`LLM`):** Asynchronous alert enrichment constrained to **explain and recommend only** in **strictly two lines** (*What happened* + *What the analyst should do*). It **never** makes or overrides the detection decision.
-- **Async Email Attack Alerting (`SMTP`):** Sends structured incident emails (plain text + HTML) with per-class cooldown throttling against DDoS inbox storms, supporting real SMTP (Gmail/Outlook/SendGrid/etc.) plus a zero-config simulated dry-run mode.
-- **SOC Replay Dashboard (`FastAPI` + `React`):** Replays held-out CICIDS2017 flows chronologically, displays live per-class counts and attack spikes, visually separates the XGBoost decision from the LLM explanation, supports one-click or automatic email alerting, and exposes full evaluation diagnostics (per-class P/R/F1, confusion matrix, and false-positive root-cause analysis).
+An end-to-end **hybrid Network Detection & Response (NDR)** portfolio project engineered for AI Engineer roles in networking and cybersecurity. **Xyren NDR** pairs a deterministic, sub-millisecond **XGBoost** classifier for inline flow-level intrusion detection with a **strictly constrained LLM advisor** for asynchronous SOC alert triage, wrapped in a mobile-responsive **FastAPI + React** security operations console.
+
+---
+
+## Key Capabilities
+
+- **Inline Detection Engine (`XGBoost` + `TreeSHAP`):** Multi-class tabular classification across `BENIGN`, `DDoS`, `PortScan`, and `BruteForce` on 64 behavioral CICIDS2017 flow features (works on encrypted TLS 1.3 / QUIC traffic because payloads are never required), with native exact **TreeSHAP** (`pred_contribs=True`) per-alert attribution.
+- **Constrained SOC Triage Advisor (`LLM`):** Runs asynchronously **only on flagged attacks** (benign traffic incurs zero LLM cost). Constrained by prompt, Pydantic schema (`role="explain_and_recommend_only"`), numeric-only input isolation, and a strict two-line parser to return:
+  1. **What happened** (grounded in flow features & TreeSHAP drivers)
+  2. **Recommended analyst action** (concrete SOC triage/mitigation next step)
+  Supports **OpenAI**, **Google Gemini**, and **Anthropic** via `.env`, with a transparent deterministic telemetry-grounded fallback.
+- **Multi-Stream Traffic Replay (5 Scenarios + Live Shuffle):** Switch live between `Held-Out Mixed`, `DDoS / SYN Flood Wave`, `PortScan Recon Sweep`, `SSH / FTP BruteForce Campaign`, and `Live Randomized Stream` (reshuffleable on demand) — all drawn from unseen held-out test flows.
+- **Live Raw CICIDS2017 CSV Upload & Cleaning:** Upload or paste any raw CICIDS2017-formatted CSV (labeled or unlabeled) in the UI; Xyren cleans header whitespace, duplicate `Fwd Header Length.1`, `Inf`/`NaN`, negative-duration bugs, and exact duplicates live, strips IPs/ports/timestamps from the ML vector, displays a cleaning audit, and streams it immediately.
+- **Interactive `Flow Probe` (What-If Lab):** Load realistic attack/benign presets (SYN Flood, Nmap SYN/RST Probe, SSH-Patator Loop, Normal HTTPS, K8s TCP Health Check), edit TCP flags, packet counts, packet sizes, duration, or raw 64-feature JSON, and inspect live XGBoost probability, threshold, TreeSHAP, and 2-line advisor changes.
+- **Anti-Storm Email Attack Alerting:** Dispatches structured plain-text + HTML incident emails asynchronously via **Resend HTTPS API** (works on Railway Free/Trial/Hobby) or direct **SMTP**, protected by a **60-second per-attack-class cooldown**, minimum confidence floor, optional **locked recipient mode** (`ALERT_EMAIL_LOCK_RECIPIENT`), and zero-config `DRY-RUN` preview mode.
+- **Model Diagnostics & False-Positive Cost Analysis:** Displays baseline vs. balanced ablation, per-class Precision/Recall/F1/PR-AUC/Threshold table, 4×4 confusion matrix heatmap, TreeSHAP false-positive root-cause & operational cost breakdown, top global gain features, and CICIDS2017 cleaning audit.
 
 ---
 
 ## Architecture
 
 ```text
-CICIDS2017 Flow CSVs (TrafficLabelling or MachineLearningCVE)
+CICIDS2017 Flow CSVs (Official UNB TrafficLabelling / MachineLearningCVE or Sample Generator)
         │
         ▼
-  ml/data_loader.py       ──► Strips whitespace/duplicate cols, removes Inf/NaN & negative
-        │                     duration bugs, drops IPs/Ports/Timestamp from X, deduplicates
-        │                     BEFORE splitting, performs within-class chronological (or stratified) split
+  ml/data_loader.py       ──► Strips header whitespace & duplicate Fwd Header Length.1,
+        │                     removes Inf/NaN & negative-duration bugs, drops leakage cols
+        │                     (IPs, Ports, Flow ID, Timestamp, Protocol) from X,
+        │                     deduplicates BEFORE splitting, within-class chronological split
         ▼
-  ml/train.py             ──► Trains XGBoost with damped inverse-frequency class weights
+  ml/train.py             ──► Trains unweighted baseline + balanced XGBoost (alpha=0.75)
         │                     + validation-set per-class threshold tuning (zero test leakage)
         │                     + TreeSHAP false-positive root-cause & operational cost analysis
         ▼
-  artifacts/              ──► model.json, metadata.json, metrics.json,
-        │                     false_positive_analysis.json, replay_flows.jsonl
+  artifacts/              ──► model.json · metadata.json · metrics.json
+        │                     false_positive_analysis.json · replay_flows.jsonl (600 test flows)
         ▼
-  FastAPI Backend         ──► /api/predict & /api/replay/batch  (XGBoost ONLY, <1 ms/flow)
-        │                     /api/explain                     (LLM ONLY, async, strictly 2 lines)
-        │                     /api/metrics                     (P/R/F1, CM, FP analysis)
+  FastAPI Backend         ──► /api/predict & /api/replay/batch   (XGBoost ONLY, zero LLM)
+  (backend/app/)          ──► /api/explain                       (Async LLM ONLY, strictly 2 lines)
+                          ──► /api/analyze                       (Detection + Advisor separated)
+                          ──► /api/ingest/csv                    (Live raw CICIDS2017 cleaning)
+                          ──► /api/alerts/email/send             (Async Resend HTTPS / SMTP + cooldown)
         ▼
-  React Dashboard         ──► Live chronological replay, alert feed, side-by-side separated
-                              XGBoost Decision vs LLM Explanation panels, Model Diagnostics tab
+  React + TS Console      ──► Traffic Monitor · Flow Probe Lab · Model Diagnostics
+  (Mobile-Responsive)         Strictly separated Detection Verdict vs SOC Triage Advisor
 ```
+
+---
+
+## Tech Stack
+
+| Layer | Technologies |
+|---|---|
+| **ML & Data** | Python 3.11, XGBoost (`multi:softprob`, `hist`, native TreeSHAP), scikit-learn, Pandas, NumPy |
+| **Backend API** | FastAPI, Pydantic v2, pydantic-settings, Uvicorn (`watchfiles`), httpx, stdlib `smtplib` |
+| **Frontend** | React 18, TypeScript (strict), Vite 6, Lucide React, custom obsidian/graphite responsive CSS |
+| **Testing & Deploy** | pytest, multi-stage Docker (`Dockerfile`, `Dockerfile.backend`, `Dockerfile.frontend`), Docker Compose, Railway, Render, Vercel |
 
 ---
 
@@ -41,149 +69,142 @@ CICIDS2017 Flow CSVs (TrafficLabelling or MachineLearningCVE)
 ```text
 .
 ├── ml/
-│   ├── schema.py                # Canonical 4-class taxonomy, CICIDS2017 feature list, leakage cols
-│   ├── generate_sample_data.py  # Generates realistic CICIDS2017-schema CSV with authentic quirks
-│   ├── data_loader.py           # CICIDS2017 cleaning, dedup, leakage prevention, time/stratified split
-│   ├── inference_utils.py       # Shared thresholding + native TreeSHAP (zero train/serve skew)
-│   └── train.py                 # XGBoost training, ablation, val threshold tuning, FP analysis
+│   ├── schema.py                    # 4-class taxonomy, label map, leakage cols, 76 CICIDS features
+│   ├── generate_sample_data.py      # Realistic CICIDS2017-schema CSV generator with authentic quirks
+│   ├── data_loader.py               # Quirk cleaning, dedup, leakage removal, chronological/stratified split
+│   ├── inference_utils.py           # Shared thresholding + native TreeSHAP (zero train/serve skew)
+│   └── train.py                     # Baseline vs balanced XGBoost, val tuning, FP analysis, artifact export
 ├── backend/
 │   └── app/
-│       ├── config.py            # Environment settings (OpenAI / Gemini / Anthropic / template fallback)
-│       ├── schemas.py           # Strict Pydantic separation: DetectionResult vs AlertExplanation
-│       ├── detector.py          # XGBoost booster + TreeSHAP serving engine
-│       ├── explainer.py         # Constrained 2-line LLM explanation layer + caching + fallback
-│       ├── replay.py            # Chronological held-out test flow replay store
-│       └── main.py              # FastAPI server & endpoints
-├── frontend/                    # React + TypeScript + Vite SOC traffic replay dashboard
-├── artifacts/                   # Trained XGBoost model, metrics, FP analysis, replay stream
+│       ├── config.py                # Environment settings (LLM, Resend HTTPS, SMTP, CORS, cooldown)
+│       ├── schemas.py               # Strict Pydantic separation: DetectionResult vs AlertExplanation
+│       ├── detector.py              # TrafficDetector: XGBoost booster + TreeSHAP serving engine
+│       ├── explainer.py             # AlertExplainer: constrained 2-line LLM + SHA-256 cache + fallback
+│       ├── notifier.py              # EmailAlertNotifier: async Resend/SMTP + cooldown + dry-run
+│       ├── replay.py                # ReplayStore: 5 built-in scenarios + live raw CSV ingestion
+│       └── main.py                  # FastAPI server, lifespan hook, CORS, SPA serving, REST routes
+├── frontend/
+│   └── src/
+│       ├── App.tsx                  # Root SOC console, multi-stream replay, CSV & Email drawers
+│       ├── api.ts / types.ts        # Typed API client & TypeScript contracts
+│       ├── index.css                # Mobile-responsive obsidian/graphite SOC design system
+│       └── components/
+│           ├── TimelineChart.tsx    # Stacked SVG telemetry timeline + interactive hover tooltip
+│           ├── AlertInspector.tsx   # Separated Detection Verdict (XGBoost) & SOC Triage Advisor
+│           ├── FlowProbeLab.tsx     # Interactive What-If flow tester & raw 64-feature JSON probe
+│           └── ModelDiagnostics.tsx # Per-class metrics, CM heatmap, FP cost cards, Gain chart, Audit
+├── artifacts/                       # Committed trained model, metrics, FP analysis, 600 replay flows
 ├── docs/
-│   └── INTERVIEW_NOTES.md       # Deep-dive interview prep (XGBoost vs LLM, imbalance, FPs, flow physics)
+│   ├── INTERVIEW_NOTES.md           # Deep-dive interview guide (XGBoost vs LLM, imbalance, FPs, flow physics)
+│   └── DEPLOYMENT.md                # Railway, Render, Vercel, Docker Compose, Cloud Run guide
 ├── tests/
-│   └── test_pipeline_and_api.py # Automated unit & FastAPI integration tests
+│   └── test_pipeline_and_api.py     # 6 automated unit & FastAPI integration tests
+├── Dockerfile                       # Unified full-stack multi-stage container (used by Railway)
+├── Dockerfile.backend               # Backend-only production container
+├── Dockerfile.frontend              # Frontend-only Nginx container
+├── docker-compose.yml               # Local/VPS full-stack Docker Compose
+├── render.yaml                      # Render Blueprint
+├── run_backend.py                   # Windows/OneDrive-safe Uvicorn launcher (scoped reload dirs)
 ├── requirements.txt
 └── .env.example
 ```
 
 ---
 
-## Quick Start (End-to-End)
+## REST API Surface
 
-### 1. Create Python Environment & Install Dependencies
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/api/health` | Model version, feature count, thresholds, LLM mode, email mode, replay count |
+| `GET` | `/api/metrics` | Held-out test metrics, baseline ablation, confusion matrix, FP analysis, cleaning audit |
+| `POST` | `/api/predict` | XGBoost-only classification + TreeSHAP drivers (zero LLM involvement) |
+| `POST` | `/api/explain` | Constrained two-line LLM explanation only (`explain_and_recommend_only`) |
+| `POST` | `/api/analyze` | Runs XGBoost first, then conditionally calls advisor; returns separated objects |
+| `GET` | `/api/replay/streams` | Lists built-in traffic scenarios + any uploaded custom CSV stream |
+| `POST` | `/api/replay/shuffle` | Generates a fresh randomized ordering for `randomized_live` |
+| `GET` | `/api/replay/batch` | Scores a batch of flows live (`?stream=heldout_mixed&offset=0&limit=8`) |
+| `POST` | `/api/ingest/csv` | Cleans & loads a raw CICIDS2017 CSV into stream `uploaded_csv` |
+| `GET` | `/api/ingest/sample-csv` | Downloads a quirked raw CICIDS2017 sample CSV for live upload demos |
+| `GET` | `/api/alerts/email/status` | Email delivery mode (`resend_api` / `smtp_live` / `simulated_dry_run`), lock status & history |
+| `POST` | `/api/alerts/email/send` | Dispatches an attack alert email (with per-class cooldown & `force` manual override) |
 
-```bash
+---
+
+## Quick Start (Local Development)
+
+### 1. Python Environment
+```powershell
 # Windows (PowerShell)
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-
+```
+```bash
 # macOS / Linux
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 2. Configure Optional LLM & SMTP Email Alerting
-
-Copy `.env.example` to `.env`:
-
+### 2. Optional `.env` Configuration
 ```bash
 cp .env.example .env
 ```
+- **Live LLM Explanations (optional):** Set `OPENAI_API_KEY`, `GEMINI_API_KEY`, or `ANTHROPIC_API_KEY`. Without a key, Xyren runs a clearly labeled deterministic telemetry-grounded fallback (`source: "fallback_template"`).
+- **Live Email Alerts (optional):** Set `RESEND_API_KEY` + `ALERT_EMAIL_TO` (recommended for cloud platforms like Railway Free/Hobby where outbound SMTP ports are blocked) **or** configure `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD`. Without credentials, Xyren operates in safe `DRY-RUN` preview mode.
 
-- **Live LLM Explanations (optional):** Set **any one** of `OPENAI_API_KEY`, `GEMINI_API_KEY`, or `ANTHROPIC_API_KEY` in `.env`. Without an API key, Xyren uses a clearly labeled deterministic telemetry-grounded template fallback (`source: "fallback_template"`).
-- **Live Email Attack Alerts (optional):** Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, and `ALERT_EMAIL_TO` in `.env` (for Gmail, use `smtp.gmail.com:587` with a Google App Password). Without `SMTP_HOST`, Xyren operates in transparent `simulated_dry_run` mode so you can inspect full generated incident emails and test cooldown throttling in the UI without credentials.
+### 3. Train Model (Optional — Artifacts Included)
+Pre-trained artifacts are already committed in `artifacts/`. To retrain from scratch:
 
-### 3. Train the XGBoost Model (or Use Included Artifacts)
-
-Trained artifacts are already included in `artifacts/`. To retrain from scratch:
-
-**Option A — Immediate runnable mode (realistic CICIDS2017-schema sample dataset):**
 ```bash
+# Option A: Bundled realistic CICIDS2017-schema generator
 python -m ml.train --generate-sample-if-missing
+
+# Option B: Official UNB CICIDS2017 CSVs (place TrafficLabelling or MachineLearningCVE CSVs in data/raw/)
+python -m ml.train --data-dir data/raw --split-strategy auto
 ```
 
-**Option B — Full Official UNB CICIDS2017 CSVs:**
-1. Download the official [UNB CICIDS2017](https://www.unb.ca/cic/datasets/ids-2017.html) `TrafficLabelling` (recommended — includes timestamps for chronological splitting) or `MachineLearningCVE` CSVs (especially Tuesday `BruteForce`, Friday Afternoon `DDoS`, and Friday Afternoon `PortScan`).
-2. Place the `.csv` files into `data/raw/` (remove `cicids2017_sample.csv` if present).
-3. Run the exact same training script:
-   ```bash
-   python -m ml.train --data-dir data/raw --split-strategy auto
-   ```
-   *(Optional: pass `--max-rows-per-file 100000` for faster iteration on laptops.)*
-
-### 4. Start the FastAPI Backend
-
-Recommended (uses scoped hot-reload on `backend/` and `ml/` only, avoiding slow `.venv`/`node_modules` watching on Windows/OneDrive):
-
+### 4. Run Backend & Frontend
+Terminal 1 — FastAPI backend (scoped hot-reload on `backend/` and `ml/` only):
 ```powershell
-# Windows (PowerShell — from repository root)
 .\.venv\Scripts\python.exe run_backend.py
-
-# Or directly via python -m uvicorn with scoped reload directories:
-.\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --reload --reload-dir backend --reload-dir ml --port 8000
-
 # Fastest startup (single process, no reloader):
 .\.venv\Scripts\python.exe run_backend.py --no-reload
 ```
-
-```bash
-# macOS / Linux / Git Bash
-.venv/bin/python run_backend.py
-# (On Git Bash on Windows: .venv/Scripts/python.exe run_backend.py)
-```
-
-Verify health at `http://127.0.0.1:8000/api/health` and interactive OpenAPI docs at `http://127.0.0.1:8000/docs`.
-
-### 5. Start the React Traffic Replay Dashboard
-
-In a second terminal:
-
+Terminal 2 — React + Vite dashboard:
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
+Open **`http://localhost:5173`** and click **Start Replay**, switch scenarios, upload a raw CSV, or test custom flows in **Flow Probe**.
 
-Open **`http://localhost:5173`** in your browser:
-1. Click **Play Replay** (or **Step**) to stream held-out CICIDS2017 flows chronologically through the live XGBoost detector.
-2. Watch per-class counts (`BENIGN`, `DDoS`, `PortScan`, `BruteForce`), the live stacked traffic timeline, and the real-time alert feed.
-3. Click any flagged alert to inspect the two strictly separated panels:
-   - **Detection Engine Output (XGBoost):** predicted class, calibrated class probabilities, applied threshold, sub-ms latency, and top TreeSHAP feature drivers.
-   - **LLM Alert Explanation Layer:** strictly two lines (*Line 1: What happened*, *Line 2: What the analyst should do*), constrained to explain & recommend only.
-4. Switch to the **Model Diagnostics & FP Analysis** tab to inspect per-class Precision/Recall/F1/PR-AUC, the 4x4 confusion matrix, baseline vs balanced ablation, and false-positive operational cost analysis.
-
----
-
-## Running Tests
-
+### 5. Run Automated Tests
 ```bash
 pytest -v
 ```
 
 ---
 
-## Included Baseline Evaluation Snapshot (Held-Out Test Set)
+## Held-Out Evaluation Snapshot
 
-Trained on the bundled CICIDS2017-schema dataset (`24,600` raw rows -> `23,785` clean unique flows after removing `171` Inf/NaN rows, `48` negative-duration rows, `596` exact duplicates, `7` identifier/leakage columns, and `12` zero-variance columns; `within_class_chronological_70_15_15` split):
+> **Dataset Transparency:** Committed artifacts (`artifacts/metadata.json`) were trained on `cicids2017_schema_sample` (`24,600` synthetic CICIDS2017-schema flows with injected CICFlowMeter quirks and overlapping benign edge cases). The exact same `ml/data_loader.py` and `ml/train.py` pipeline runs unchanged on official UNB CICIDS2017 CSVs.
 
-| Class | Precision | Recall | F1 | PR-AUC | Support | Tuned Threshold |
-|---|---:|---:|---:|---:|---:|---:|
-| **BENIGN** | 99.55% | 98.36% | 98.95% | 99.97% | 2,930 | — |
-| **DDoS** | 95.86% | 95.15% | 95.51% | 99.60% | 268 | 0.80 |
-| **PortScan** | 97.23% | 100.00% | 98.60% | 99.81% | 246 | 0.84 |
-| **BruteForce** | 80.39% | 100.00% | 89.13% | 94.24% | 123 | 0.62 |
+- **Data Hygiene:** `24,600` raw rows → `23,785` clean unique flows (`171` Inf/NaN, `48` negative-duration, `596` exact duplicates removed before splitting; `7` leakage columns, `1` duplicate column, `12` zero-variance columns dropped; `within_class_chronological_70_15_15` split).
 
-- **Macro-F1:** `95.55%` | **Macro PR-AUC:** `98.40%` | **Benign FPR:** `1.64%` (`48 / 2,930` benign flows flagged: `11` DDoS, `7` PortScan, `30` BruteForce).
-- Notice how **ROC-AUC** on rare `BruteForce` is `99.83%` even though Precision is `80.39%` — a concrete demonstration of why **per-class Precision/Recall/F1 and PR-AUC** matter far more than accuracy or ROC-AUC under class imbalance.
-- Full confusion matrix and TreeSHAP false-positive root-cause analysis are saved in `artifacts/metrics.json` and `artifacts/false_positive_analysis.json`, and visualized in the dashboard's **Model Diagnostics & FP Analysis** tab.
+| Class | Precision | Recall | F1 | PR-AUC | ROC-AUC | Support | Tuned Threshold |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **BENIGN** | 99.55% | 98.36% | 98.95% | 99.97% | 99.83% | 2,930 | — |
+| **DDoS** | 95.86% | 95.15% | 95.51% | 99.60% | 99.97% | 268 | 0.80 |
+| **PortScan** | 97.23% | 100.00% | 98.60% | 99.81% | 99.99% | 246 | 0.84 |
+| **BruteForce** | 80.39% | 100.00% | 89.13% | 94.24% | 99.83% | 123 | 0.62 |
+
+- **Macro-F1:** `95.55%` (unweighted baseline `96.35%`; balanced weights lifted rare `BruteForce` recall from `98.37%` → **`100.00%`** and cut DDoS FPs from `13` → `11`).
+- **Benign False Positives:** `48 / 2,930` (`1.64%` FPR: `11` DDoS, `7` PortScan, `30` BruteForce). Notice `BruteForce` ROC-AUC is `99.83%` even though Precision is `80.39%` — demonstrating why **per-class Precision/Recall/F1 and PR-AUC** matter far more than Accuracy or ROC-AUC under class imbalance.
 
 ---
 
-## Interview Preparation Notes
+## Documentation & Interview Prep
 
-See [docs/INTERVIEW_NOTES.md](docs/INTERVIEW_NOTES.md) for concise, interview-ready answers covering:
-1. Why XGBoost outperforms an LLM for tabular flow detection (latency, cost, determinism, interpretability, structured accuracy) and why a decoupled hybrid architecture is optimal.
-2. Handling CICIDS2017 quirks (duplicate rows, Inf/NaN, identifier leakage, chronological vs. stratified splits).
-3. Class imbalance handling (damped inverse-frequency weights + validation threshold tuning) and why accuracy is misleading.
-4. False-positive root causes, operational costs, and reduction strategies.
-5. Flow-level signatures of SYN floods, port scans, and brute-force attacks.
+- **Technical Interview Notes:** [docs/INTERVIEW_NOTES.md](docs/INTERVIEW_NOTES.md) — XGBoost vs. LLM tradeoffs, CICIDS2017 leakage prevention, class imbalance math, false-positive operational costs, and flow-level signatures of SYN floods, port scans, and brute force.
+- **Deployment Guide:** [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — Railway, Render + Vercel, Docker Compose, and Cloud Run setup.
